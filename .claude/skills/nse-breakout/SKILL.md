@@ -75,6 +75,19 @@ When the user says they bought or sold, run the journal command for them
 `tradingagents journal list` and show the result. For "my P&L" or "how am I
 doing": `tradingagents journal stats`.
 
+## NSE live data (MCP servers `cm-market` and `nse-bhavcopy`, in .mcp.json)
+
+NSE's own public servers; call their tools directly when connected (else skip this):
+- Market check before the reply: `nse-bhavcopy` `get_market_mood` (India VIX and its trend)
+  and `get_market_breadth` for the list's date. One line: "Market: VIX x (up/down), breadth
+  a:d". VIX up 15%+ in a week or breadth below 0.5 = say "risky tape, prefer HALF".
+- During 09:15-15:30 IST: `cm-market` `cm_get_stock_quote` for a named stock's live price,
+  `cm_get_index_quote` ("NIFTY 50"), `nse_get_market_movers`, `cm_get_open_bell` /
+  `cm_get_closing_bell` for "how is the market". About 1 minute behind; say so.
+- Corporate actions (split, bonus, dividend) for a pick: `get_corporate_actions`.
+These are context only: never change a scanner level from them. `alerts status` already
+uses NSE's live feed (Yahoo fallback).
+
 ## Rules
 
 - Numbers only from the scanner JSON or the journal output.

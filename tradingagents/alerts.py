@@ -23,7 +23,8 @@ Commands:
   episodic pivot). ``--once`` checks once and exits, for Windows Task Scheduler.
 
 Each alert is mailed once per day (state in ``~/.tradingagents/alerts-state.json``).
-Live prices are Yahoo's, which can be a few minutes late. Not investment advice.
+Live prices come from NSE's own feed (its public cm-market MCP server, about a minute behind)
+for the watch list, and from Yahoo for the rest or if NSE is down. Not investment advice.
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ from datetime import datetime, time as dtime
 from email.message import EmailMessage
 
 from tradingagents.dataflows import india
-from tradingagents.dataflows.vendors.yahoo.bulk import intraday_quotes
+from tradingagents.dataflows.vendors.nse_live import live_quotes
 
 logger = logging.getLogger(__name__)
 
@@ -211,7 +212,7 @@ def watch(interval_min: int = 5, once: bool = False, gaps: bool = False, dry_run
 
             universe = list(stock_universe())
             prev = prev or _prev_day_stats(universe)
-        quotes = intraday_quotes(watch_syms + universe)
+        quotes = live_quotes(watch_syms + universe)
         alerts = check_alerts(setups, quotes, positions)
         if gaps:
             opened = datetime.combine(now.date(), MARKET_OPEN, tzinfo=now.tzinfo)
@@ -275,7 +276,7 @@ def live_status(gaps: bool = False) -> str:
         from tradingagents.scanner.data import stock_universe
 
         universe = list(stock_universe())
-    quotes = intraday_quotes(syms + universe)
+    quotes = live_quotes(syms + universe)
     state = "market open" if market_open_now(now) else "market closed: last traded prices"
     out = [f"# Live status - {now:%d %b %H:%M} IST ({state})", ""]
     if "^NSEI" in quotes:
