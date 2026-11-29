@@ -149,7 +149,7 @@ _MEMO_MAX = 4000
 
 def indicators(df: pd.DataFrame) -> pd.DataFrame:
     """Every column the setups need (cached per frame for the life of the process)."""
-    sig = (len(df), df.index[-1] if len(df) else None, float(df["Close"].iloc[-1]) if len(df) else None)
+    sig = _signature(df)
     hit = _MEMO.get(id(df))
     if hit is not None and hit[0] is df and hit[1] == sig:
         return hit[2]
@@ -160,48 +160,90 @@ def indicators(df: pd.DataFrame) -> pd.DataFrame:
     return ind
 
 
+PARALLEL_MIN = 64   # frames: below this, worker start-up costs more than it saves
+
+
+def _signature(df: pd.DataFrame) -> tuple:
+    return (len(df), df.index[-1] if len(df) else None, float(df["Close"].iloc[-1]) if len(df) else None)
+
+
+def _compute_chunk(frames: list[pd.DataFrame]) -> list[pd.DataFrame]:
+    return [_indicators(df) for df in frames]
+
+
+def warm_indicators(frames, workers: int | None = None) -> None:
+    """Compute the indicators of many frames on every CPU core and keep them in the memo,
+    so the ``indicators(df)`` calls that follow return at once. Each frame's columns are
+    the same pure function of its own bars either way; any failure falls back to the
+    one-by-one path."""
+    import os
+    from concurrent.futures import ProcessPoolExecutor
+
+    todo = []
+    for df in frames:
+        hit = _MEMO.get(id(df))
+        if not (hit is not None and hit[0] is df and hit[1] == _signature(df)):
+            todo.append(df)
+    workers = workers or min(os.cpu_count() or 1, 8)   # more workers only add start-up and transfer time
+    if len(todo) < PARALLEL_MIN or workers < 2:
+        return
+    chunks = [todo[k::workers] for k in range(workers)]
+    try:
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(_compute_chunk, chunks))
+    except Exception:  # no worker processes here (sandbox, frozen app): compute on demand
+        return
+    if len(_MEMO) + len(todo) >= _MEMO_MAX:
+        _MEMO.clear()
+    for chunk, out in zip(chunks, results, strict=True):
+        for df, ind in zip(chunk, out, strict=True):
+            _MEMO[id(df)] = (df, _signature(df), ind)
+
+
 def _indicators(df: pd.DataFrame) -> pd.DataFrame:
-    ind = E.indicators(df, BREAKOUT_RULES)
-    c, h, low = ind["Close"], ind["High"], ind["Low"]
-    ind["sma5"] = c.rolling(5).mean()
-    ind["sma10"] = c.rolling(10).mean()
-    ind["sma150"] = c.rolling(150).mean()
-    ind["ema10"] = c.ewm(span=10, adjust=False).mean()
-    ind["ema20"] = c.ewm(span=20, adjust=False).mean()
-    ind["rsi14"] = _rsi(c, 14)
-    ind["low5"] = low.rolling(5).min()
-    ind["low10"] = low.rolling(10).min()
-    ind["high10"] = h.rolling(10).max()
-    ind["high52_incl"] = h.rolling(250, min_periods=120).max()
-    ind["low52"] = low.rolling(250, min_periods=120).min()
-    ind["vol10"] = ind["Volume"].rolling(10).mean()
-    ind["adr_pct"] = (h / low - 1).rolling(20).mean() * 100
+    base = E.indicator_columns(df, BREAKOUT_RULES)
+    c, h, low, vol = df["Close"], df["High"], df["Low"], df["Volume"]
+    new: dict[str, pd.Series] = {}
+    new["sma5"] = c.rolling(5).mean()
+    new["sma10"] = c.rolling(10).mean()
+    new["sma150"] = c.rolling(150).mean()
+    new["ema10"] = c.ewm(span=10, adjust=False).mean()
+    new["ema20"] = c.ewm(span=20, adjust=False).mean()
+    new["rsi14"] = _rsi(c, 14)
+    new["low5"] = low.rolling(5).min()
+    new["low10"] = low.rolling(10).min()
+    new["high10"] = h.rolling(10).max()
+    new["high52_incl"] = h.rolling(250, min_periods=120).max()
+    new["low52"] = low.rolling(250, min_periods=120).min()
+    new["vol10"] = vol.rolling(10).mean()
+    new["adr_pct"] = (h / low - 1).rolling(20).mean() * 100
     # VCP contractions: three windows, oldest to newest.
-    ind["c1"] = _range_pct(h, low, 25, 25)   # sessions -50..-26
-    ind["c2"] = _range_pct(h, low, 15, 10)   # sessions -25..-11
-    ind["c3"] = _range_pct(h, low, 10, 0)    # the last 10 sessions
+    new["c1"] = _range_pct(h, low, 25, 25)   # sessions -50..-26
+    new["c2"] = _range_pct(h, low, 15, 10)   # sessions -25..-11
+    new["c3"] = _range_pct(h, low, 10, 0)    # the last 10 sessions
     # Qullamaggie: the run into the flag (low of sessions -70..-11 to the high of the last 40).
-    ind["run_pct"] = (h.rolling(40).max() / low.shift(10).rolling(60).min() - 1) * 100
-    ind["gap_pct"] = (ind["Open"] / c.shift(1) - 1) * 100
-    ind["day_pct"] = (c / c.shift(1) - 1) * 100
+    new["run_pct"] = (h.rolling(40).max() / low.shift(10).rolling(60).min() - 1) * 100
+    new["gap_pct"] = (df["Open"] / c.shift(1) - 1) * 100
+    new["day_pct"] = (c / c.shift(1) - 1) * 100
     # IBD-style weighted 12-month return: the input to the cross-sectional RS rank.
-    ind["rs_raw"] = (0.4 * (c / c.shift(63) - 1) + 0.2 * (c / c.shift(126) - 1)
+    new["rs_raw"] = (0.4 * (c / c.shift(63) - 1) + 0.2 * (c / c.shift(126) - 1)
                      + 0.2 * (c / c.shift(189) - 1) + 0.2 * (c / c.shift(250) - 1))
-    ind["rs_rank"] = np.nan  # filled by add_rs_rank over the whole universe
+    new["rs_rank"] = pd.Series(np.nan, index=df.index)  # filled by add_rs_rank over the whole universe
     # O'Neil's up/down volume ratio: volume on up days over volume on down days, 50 sessions.
     chg = c.diff()
-    up_v = ind["Volume"].where(chg > 0, 0.0).rolling(50).sum()
-    dn_v = ind["Volume"].where(chg < 0, 0.0).rolling(50).sum()
-    ind["ud_ratio"] = up_v / dn_v.replace(0, np.nan)
+    up_v = vol.where(chg > 0, 0.0).rolling(50).sum()
+    dn_v = vol.where(chg < 0, 0.0).rolling(50).sum()
+    new["ud_ratio"] = up_v / dn_v.replace(0, np.nan)
     # Buy Before Breakout: the base's pivot (the 60-session high, set 20+ sessions ago) and
     # the pocket-pivot volume test (the largest down-day volume of the prior 10 sessions).
     recent20 = h.shift(1).rolling(20).max()
     older = h.shift(21).rolling(40).max()
-    ind["bbb_pivot"] = older.where(older >= recent20)
-    ind["down_v10"] = ind["Volume"].where(chg < 0, 0.0).shift(1).rolling(10).max()
-    ind["ema50"] = c.ewm(span=50, adjust=False).mean()
-    _add_retest(ind)
-    return ind
+    new["bbb_pivot"] = older.where(older >= recent20)
+    new["down_v10"] = vol.where(chg < 0, 0.0).shift(1).rolling(10).max()
+    new["ema50"] = c.ewm(span=50, adjust=False).mean()
+    cols = {**base, **new}
+    cols.update(_retest_columns(df, cols))
+    return E.with_columns(df, cols)
 
 
 # Breakout + retest parameters.
@@ -248,19 +290,19 @@ def _ct_line(h: np.ndarray, c: np.ndarray, sh: np.ndarray, t: int) -> float:
     return h[p1] + slope * (t - p1)
 
 
-def _add_retest(ind: pd.DataFrame) -> None:
+def _retest_columns(df: pd.DataFrame, cols) -> dict[str, np.ndarray]:
     """The latest fresh breakout of a level and what price did after it, per bar:
     ``rt_kind`` (see RETEST_KINDS), ``rt_level``, ``rt_age``, ``rt_low`` / ``rt_minclose`` /
     ``rt_peak`` since the breakout and ``rt_pullvol`` (average volume after it / breakout volume)."""
-    c = ind["Close"].to_numpy(dtype=float)
-    h = ind["High"].to_numpy(dtype=float)
-    low = ind["Low"].to_numpy(dtype=float)
-    v = ind["Volume"].to_numpy(dtype=float)
-    pivot = ind["pivot"].to_numpy(dtype=float)
-    vol50 = ind["vol50"].to_numpy(dtype=float)
-    cpos = ind["close_pos"].to_numpy(dtype=float)
-    sma50 = ind["sma50"].to_numpy(dtype=float)
-    hi_s = ind["High"]
+    c = df["Close"].to_numpy(dtype=float)
+    h = df["High"].to_numpy(dtype=float)
+    low = df["Low"].to_numpy(dtype=float)
+    v = df["Volume"].to_numpy(dtype=float)
+    pivot = cols["pivot"].to_numpy(dtype=float)
+    vol50 = cols["vol50"].to_numpy(dtype=float)
+    cpos = cols["close_pos"].to_numpy(dtype=float)
+    sma50 = cols["sma50"].to_numpy(dtype=float)
+    hi_s = df["High"]
     # A fresh breakout clears a level set 20+ sessions ago (a base under it), not
     # yesterday's high in a stock already running.
     gap = RETEST_BASE_DAYS + 1
@@ -268,7 +310,7 @@ def _add_retest(ind: pd.DataFrame) -> None:
     older52 = hi_s.shift(gap).rolling(250 - RETEST_BASE_DAYS, min_periods=100).max().to_numpy(dtype=float)
     ath = hi_s.shift(gap).expanding(min_periods=500).max().to_numpy(dtype=float)
     base_hi = hi_s.shift(gap).rolling(RETEST_BASE_WINDOW - RETEST_BASE_DAYS, min_periods=60).max().to_numpy(dtype=float)
-    base_lo = ind["Low"].shift(1).rolling(RETEST_BASE_WINDOW, min_periods=60).min().to_numpy(dtype=float)
+    base_lo = df["Low"].shift(1).rolling(RETEST_BASE_WINDOW, min_periods=60).min().to_numpy(dtype=float)
     sh, sl = _swings(h, True), _swings(low, False)
     n = len(c)
 
@@ -340,8 +382,7 @@ def _add_retest(ind: pd.DataFrame) -> None:
         out["rt_kind"][t], out["rt_level"][t], out["rt_age"][t] = kind, level, age
         out["rt_low"][t], out["rt_minclose"][t], out["rt_peak"][t] = lo, mc, pk
         out["rt_pullvol"][t] = (vsum / (age - 1)) / bvol if age > 1 and bvol > 0 else np.nan
-    for k, a in out.items():
-        ind[k] = a
+    return out
 
 
 def add_rs_rank(inds: dict[str, pd.DataFrame], extra: dict[str, pd.DataFrame] | None = None) -> None:
@@ -390,25 +431,58 @@ def money_flow(name: str, row: pd.Series) -> str:
     return "in" if v >= MONEY_IN else ("flat" if v >= MONEY_OUT else "out")
 
 
+class _Cols:
+    """A frame's columns as float numpy arrays, each converted once. The signal rules run on
+    these: pandas builds a new Series for every comparison, and on 260-bar frames that
+    overhead, not the arithmetic, was most of a scan's time. NaN compares False in both."""
+
+    def __init__(self, ind: pd.DataFrame):
+        self.ind, self.n, self._a = ind, len(ind), {}
+
+    def __getitem__(self, key: str) -> np.ndarray:
+        a = self._a.get(key)
+        if a is None:
+            a = self._a[key] = self.ind[key].to_numpy(dtype=float)
+        return a
+
+
+def _shift(a: np.ndarray, k: int) -> np.ndarray:
+    """``pd.Series.shift(k)`` for a float array (k > 0)."""
+    out = np.full(len(a), np.nan)
+    if k < len(a):
+        out[k:] = a[:-k]
+    return out
+
+
+def _liquid_np(x: _Cols) -> np.ndarray:
+    return (x["Close"] >= MIN_PRICE) & (x["turnover_cr"] >= MIN_TURNOVER_CR) & ~np.isnan(x["atr"])
+
+
 def _liquid(ind: pd.DataFrame) -> pd.Series:
-    return (ind["Close"] >= MIN_PRICE) & (ind["turnover_cr"] >= MIN_TURNOVER_CR) & ind["atr"].notna()
+    with np.errstate(invalid="ignore"):
+        return pd.Series(_liquid_np(_Cols(ind)), index=ind.index)
+
+
+def _trend_np(x: _Cols, min_rs: float = 70.0) -> np.ndarray:
+    c, s50, s150, s200 = x["Close"], x["sma50"], x["sma150"], x["sma200"]
+    rs = x["rs_rank"]
+    rs_ok = (rs >= min_rs) if (~np.isnan(rs)).any() else np.ones(x.n, dtype=bool)
+    return (
+        (c > s150) & (c > s200)                       # 1. above the 150 and 200-day
+        & (s150 > s200)                               # 2. 150 above 200
+        & (s200 > _shift(s200, 22))                   # 3. 200-day rising a month
+        & (s50 > s150) & (s50 > s200)                 # 4. 50 above both
+        & (c > s50)                                   # 5. above the 50-day
+        & (c >= x["low52"] * 1.30)                    # 6. 30%+ above the 52-week low
+        & (c >= x["high52_incl"] * 0.75)              # 7. within 25% of the high
+        & rs_ok                                       # 8. RS rank >= 70
+    )
 
 
 def trend_template(ind: pd.DataFrame, min_rs: float = 70.0) -> pd.Series:
     """Minervini's 8-point Trend Template (a stage-2 uptrend)."""
-    c = ind["Close"]
-    rs = ind["rs_rank"]
-    rs_ok = (rs >= min_rs) if rs.notna().any() else pd.Series(True, index=ind.index)
-    return (
-        (c > ind["sma150"]) & (c > ind["sma200"])                          # 1. above the 150 and 200-day
-        & (ind["sma150"] > ind["sma200"])                                   # 2. 150 above 200
-        & (ind["sma200"] > ind["sma200"].shift(22))                         # 3. 200-day rising a month
-        & (ind["sma50"] > ind["sma150"]) & (ind["sma50"] > ind["sma200"])   # 4. 50 above both
-        & (c > ind["sma50"])                                                # 5. above the 50-day
-        & (c >= ind["low52"] * 1.30)                                        # 6. 30%+ above the 52-week low
-        & (c >= ind["high52_incl"] * 0.75)                                  # 7. within 25% of the high
-        & rs_ok                                                             # 8. RS rank >= 70
-    )
+    with np.errstate(invalid="ignore"):
+        return pd.Series(_trend_np(_Cols(ind), min_rs), index=ind.index)
 
 
 def _market_ok(ind: pd.DataFrame, market: pd.DataFrame | None) -> pd.Series:
@@ -418,74 +492,100 @@ def _market_ok(ind: pd.DataFrame, market: pd.DataFrame | None) -> pd.Series:
     return ok.reindex(ind.index).fillna(False).astype(bool)
 
 
-def signals(name: str, ind: pd.DataFrame, market: pd.DataFrame | None) -> pd.Series:
-    """Bars where strategy ``name`` signals, using only data through each bar."""
+def signals(name: str, ind: pd.DataFrame, market: pd.DataFrame | None, shared: dict | None = None) -> pd.Series:
+    """Bars where strategy ``name`` signals, using only data through each bar.
+
+    ``shared``: pass the same empty dict for every strategy on one frame (and market) and
+    the pieces they have in common (columns, liquidity, market filter, Trend Template) are
+    computed once instead of once per strategy. Results are identical either way."""
     if name == "breakout":
         return E.signal_mask(ind, BREAKOUT_RULES, market)
-    base = _liquid(ind)
-    c = ind["Close"]
+    if name not in STRATEGIES:
+        raise ValueError(f"unknown strategy {name!r}")
+    memo = shared if shared is not None else {}
+
+    def once(key, fn):
+        if key not in memo:
+            memo[key] = fn()
+        return memo[key]
+
+    with np.errstate(invalid="ignore"):
+        m = _rule(name, ind, market, once)
+    return pd.Series(m, index=ind.index)
+
+
+def _rule(name: str, ind: pd.DataFrame, market: pd.DataFrame | None, once) -> np.ndarray:
+    x = once("cols", lambda: _Cols(ind))
+    base = once("liquid", lambda: _liquid_np(x))
+    c = x["Close"]
+
+    def mkt_ok():
+        return once("market_ok", lambda: _market_ok(ind, market).to_numpy(dtype=bool))
+
+    def stage2():
+        return once("trend", lambda: _trend_np(x))
+
     if name == "vcp":
-        m = (
-            base & trend_template(ind) & _market_ok(ind, market)
-            & (ind["c1"] > ind["c2"]) & (ind["c2"] > ind["c3"])    # each contraction shallower
-            & (ind["c1"] <= 35) & (ind["c3"] <= 10)                 # a sane base, a tight finish
-            & (ind["vol10"] < ind["vol50"])                         # volume drying up
-            & (c >= ind["high10"] * 0.95) & (c >= ind["high52_incl"] * 0.85)
+        return (
+            base & stage2() & mkt_ok()
+            & (x["c1"] > x["c2"]) & (x["c2"] > x["c3"])           # each contraction shallower
+            & (x["c1"] <= 35) & (x["c3"] <= 10)                    # a sane base, a tight finish
+            & (x["vol10"] < x["vol50"])                            # volume drying up
+            & (c >= x["high10"] * 0.95) & (c >= x["high52_incl"] * 0.85)
         )
-        return m.fillna(False)
     if name == "flag":
-        m = (
-            base & _market_ok(ind, market)
-            & (ind["run_pct"] >= 30) & (ind["adr_pct"] >= 3.0)
-            & (ind["sma10"] > ind["sma20"]) & (ind["sma20"] > ind["sma50"])
-            & (c > ind["sma20"]) & (c > ind["sma200"])
-            & (ind["c3"] <= 15) & (ind["vol10"] < ind["vol50"])     # a quiet, tight flag
-            & (c >= ind["high10"] * 0.95)
+        return (
+            base & mkt_ok()
+            & (x["run_pct"] >= 30) & (x["adr_pct"] >= 3.0)
+            & (x["sma10"] > x["sma20"]) & (x["sma20"] > x["sma50"])
+            & (c > x["sma20"]) & (c > x["sma200"])
+            & (x["c3"] <= 15) & (x["vol10"] < x["vol50"])          # a quiet, tight flag
+            & (c >= x["high10"] * 0.95)
         )
-        return m.fillna(False)
     if name == "ep":
-        m = (
-            base & (c > ind["sma200"])
-            & (ind["gap_pct"] >= 3.0) & (ind["day_pct"] >= 6.0)
-            & (ind["Volume"] >= 3.0 * ind["vol50"]) & (ind["close_pos"] >= 0.6)
+        return (
+            base & (c > x["sma200"])
+            & (x["gap_pct"] >= 3.0) & (x["day_pct"] >= 6.0)
+            & (x["Volume"] >= 3.0 * x["vol50"]) & (x["close_pos"] >= 0.6)
         )
-        return m.fillna(False)
     if name == "crossback":
-        touched = (ind["Low"] <= ind["ema20"] * 1.005).rolling(3).max().astype(bool)
-        m = (
-            base & _market_ok(ind, market) & trend_template(ind)
-            & (ind["ema10"] > ind["ema20"]) & (ind["ema20"] > ind["sma50"])
-            & touched & (c > ind["ema10"])                          # dipped to the EMAs, reclaimed
-            & (c > ind["High"].shift(1)) & (ind["close_pos"] >= 0.6)
+        # Touched the 20-EMA in the last 3 bars (pandas' rolling(3) left the first two True).
+        hit = x["Low"] <= x["ema20"] * 1.005
+        touched = hit.copy()
+        touched[1:] |= hit[:-1]
+        touched[2:] |= hit[:-2]
+        touched[:2] = True
+        return (
+            base & mkt_ok() & stage2()
+            & (x["ema10"] > x["ema20"]) & (x["ema20"] > x["sma50"])
+            & touched & (c > x["ema10"])                           # dipped to the EMAs, reclaimed
+            & (c > _shift(x["High"], 1)) & (x["close_pos"] >= 0.6)
         )
-        return m.fillna(False)
     if name in ("retest", "ct"):
-        lvl = ind["rt_level"]
+        lvl, kind = x["rt_level"], x["rt_kind"]
         if name == "retest":   # horizontal levels: a stage-2 trend
-            trend = ind["rt_kind"].isin(HORIZONTAL_KINDS) & (c > ind["sma50"]) & (ind["sma50"] > ind["sma200"])
+            trend = np.isin(kind, HORIZONTAL_KINDS) & (c > x["sma50"]) & (x["sma50"] > x["sma200"])
         else:                  # a trendline break is a reversal: the 50-DMA is enough
-            trend = (ind["rt_kind"] == 5) & (c > ind["sma50"])
-        m = (
-            base & _market_ok(ind, market) & trend
-            & (ind["rt_age"] >= RETEST_MIN_AGE)
-            & (ind["rt_peak"] >= lvl * (1 + RETEST_RUN_PCT / 100))         # it broke out for real
-            & (ind["rt_low"] <= lvl * (1 + RETEST_TOUCH_PCT / 100))        # came back to test the level
-            & (ind["rt_minclose"] >= lvl * (1 - RETEST_HOLD_PCT / 100))    # and the level held
-            & (ind["rt_pullvol"] < 0.75)                                    # on lighter volume
-            & (c > ind["High"].shift(1)) & (ind["close_pos"] >= 0.5)        # the bounce
-            & (c >= lvl) & (c <= lvl * 1.08)                                # near the level, not extended
+            trend = (kind == 5) & (c > x["sma50"])
+        return (
+            base & mkt_ok() & trend
+            & (x["rt_age"] >= RETEST_MIN_AGE)
+            & (x["rt_peak"] >= lvl * (1 + RETEST_RUN_PCT / 100))          # it broke out for real
+            & (x["rt_low"] <= lvl * (1 + RETEST_TOUCH_PCT / 100))         # came back to test the level
+            & (x["rt_minclose"] >= lvl * (1 - RETEST_HOLD_PCT / 100))     # and the level held
+            & (x["rt_pullvol"] < 0.75)                                     # on lighter volume
+            & (c > _shift(x["High"], 1)) & (x["close_pos"] >= 0.5)         # the bounce
+            & (c >= lvl) & (c <= lvl * 1.08)                               # near the level, not extended
         )
-        return m.fillna(False)
     if name == "bbb":
-        piv = ind["bbb_pivot"]
-        m = (
-            base & _market_ok(ind, market) & trend_template(ind)
-            & (c < piv) & (c >= piv * 0.92)                                   # in the base, under the pivot
-            & (c > c.shift(1)) & (ind["Volume"] > ind["down_v10"])            # a pocket pivot
-            & (c > ind["ema10"])
-            & (c <= ind["ema50"] * 1.30) & (c >= ind["sma50"] * 0.94)         # not extended, not broken
+        piv = x["bbb_pivot"]
+        return (
+            base & mkt_ok() & stage2()
+            & (c < piv) & (c >= piv * 0.92)                                # in the base, under the pivot
+            & (c > _shift(c, 1)) & (x["Volume"] > x["down_v10"])           # a pocket pivot
+            & (c > x["ema10"])
+            & (c <= x["ema50"] * 1.30) & (c >= x["sma50"] * 0.94)          # not extended, not broken
         )
-        return m.fillna(False)
     raise ValueError(f"unknown strategy {name!r}")
 
 

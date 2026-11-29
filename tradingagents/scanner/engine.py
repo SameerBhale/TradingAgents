@@ -74,25 +74,38 @@ def _atr(df: pd.DataFrame, n: int = 14) -> pd.Series:
     return tr.ewm(alpha=1 / n, adjust=False, min_periods=n).mean()
 
 
-def indicators(df: pd.DataFrame, rules: Rules) -> pd.DataFrame:
-    out = df.copy()
-    c = out["Close"]
-    out["sma20"] = c.rolling(20).mean()
-    out["sma50"] = c.rolling(50).mean()
-    out["sma200"] = c.rolling(200).mean()
-    out["atr"] = _atr(out)
-    out["vol50"] = out["Volume"].rolling(50).mean().shift(1)
-    out["turnover_cr"] = (c * out["Volume"]).rolling(20).mean() / 1e7
-    out["pivot"] = out["High"].rolling(rules.lookback).max().shift(1)
-    base_hi = out["High"].rolling(rules.base_days).max().shift(1)
-    base_lo = out["Low"].rolling(rules.base_days).min().shift(1)
+def indicator_columns(df: pd.DataFrame, rules: Rules) -> dict[str, pd.Series]:
+    """The breakout indicator columns, in order (the caller adds them in one step:
+    inserting columns one by one is the slow part of a scan)."""
+    c, h, low, vol = df["Close"], df["High"], df["Low"], df["Volume"]
+    out = {
+        "sma20": c.rolling(20).mean(),
+        "sma50": c.rolling(50).mean(),
+        "sma200": c.rolling(200).mean(),
+        "atr": _atr(df),
+        "vol50": vol.rolling(50).mean().shift(1),
+        "turnover_cr": (c * vol).rolling(20).mean() / 1e7,
+        "pivot": h.rolling(rules.lookback).max().shift(1),
+    }
+    base_hi = h.rolling(rules.base_days).max().shift(1)
+    base_lo = low.rolling(rules.base_days).min().shift(1)
     out["base_pct"] = (base_hi - base_lo) / c * 100
     out["ret126"] = c / c.shift(126) - 1
     out["ret63"] = c / c.shift(63) - 1
-    out["high52"] = out["High"].rolling(250, min_periods=120).max()
-    rng = (out["High"] - out["Low"]).replace(0, np.nan)
-    out["close_pos"] = ((c - out["Low"]) / rng).fillna(1.0)
+    out["high52"] = h.rolling(250, min_periods=120).max()
+    rng = (h - low).replace(0, np.nan)
+    out["close_pos"] = ((c - low) / rng).fillna(1.0)
     return out
+
+
+def with_columns(df: pd.DataFrame, cols: dict) -> pd.DataFrame:
+    """``df`` plus ``cols`` (replacing same-named columns), built in one concat."""
+    keep = df.drop(columns=[k for k in cols if k in df.columns]) if any(k in df.columns for k in cols) else df
+    return pd.concat([keep, pd.DataFrame(cols, index=df.index)], axis=1)
+
+
+def indicators(df: pd.DataFrame, rules: Rules) -> pd.DataFrame:
+    return with_columns(df, indicator_columns(df, rules))
 
 
 def market_frame(nifty: pd.DataFrame, universe: dict[str, pd.DataFrame]) -> pd.DataFrame:
@@ -134,25 +147,31 @@ def regime_ok(market: pd.DataFrame, rules: Rules) -> pd.Series:
 
 
 def signal_mask(ind: pd.DataFrame, rules: Rules, market: pd.DataFrame | None = None) -> pd.Series:
-    c = ind["Close"]
-    m = (
-        (c > ind["pivot"])
-        & (ind["Volume"] >= rules.vol_mult * ind["vol50"])
-        & (ind["base_pct"] <= rules.max_base_pct)
-        & (c <= ind["pivot"] * (1 + rules.max_extension_pct / 100))
-        & (c >= rules.min_price)
-        & (ind["turnover_cr"] >= rules.min_turnover_cr)
-        & (ind["close_pos"] >= rules.strong_close)
-        & ind["atr"].notna()
-    )
-    if rules.trend:
-        m &= (c > ind["sma50"]) & (ind["sma50"] > ind["sma200"])
-    if market is not None:
-        m &= regime_ok(market, rules).reindex(ind.index).fillna(False).astype(bool)
-        if rules.min_rs is not None:
-            rs = ind["ret126"] - market["nifty_ret126"].reindex(ind.index)
-            m &= rs >= rules.min_rs
-    return m.fillna(False)
+    # On numpy arrays: pandas builds a Series per comparison, which was most of the cost.
+    # NaN compares False in both, so the mask is identical.
+    col = {k: ind[k].to_numpy(dtype=float) for k in
+           ("Close", "pivot", "Volume", "vol50", "base_pct", "turnover_cr", "close_pos", "atr")}
+    c, pivot = col["Close"], col["pivot"]
+    with np.errstate(invalid="ignore"):
+        m = (
+            (c > pivot)
+            & (col["Volume"] >= rules.vol_mult * col["vol50"])
+            & (col["base_pct"] <= rules.max_base_pct)
+            & (c <= pivot * (1 + rules.max_extension_pct / 100))
+            & (c >= rules.min_price)
+            & (col["turnover_cr"] >= rules.min_turnover_cr)
+            & (col["close_pos"] >= rules.strong_close)
+            & ~np.isnan(col["atr"])
+        )
+        if rules.trend:
+            sma50, sma200 = ind["sma50"].to_numpy(dtype=float), ind["sma200"].to_numpy(dtype=float)
+            m &= (c > sma50) & (sma50 > sma200)
+        if market is not None:
+            m &= regime_ok(market, rules).reindex(ind.index).fillna(False).astype(bool).to_numpy()
+            if rules.min_rs is not None:
+                rs = ind["ret126"].to_numpy(dtype=float) - market["nifty_ret126"].reindex(ind.index).to_numpy(dtype=float)
+                m &= rs >= rules.min_rs
+    return pd.Series(m, index=ind.index)
 
 
 @dataclass

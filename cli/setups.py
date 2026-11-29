@@ -22,7 +22,7 @@ import os
 
 from rich.markdown import Markdown
 
-from cli.display import console
+from cli.console import console
 from cli.scan import scans_dir
 from tradingagents.journal import Journal
 
@@ -77,6 +77,7 @@ def value_verdict(v: dict) -> str:
         concerns.append("profit doubled: check it repeats next quarter")
     if v.get("analyst_target") and v["analyst_target"] < v["entry"]:
         concerns.append(f"analysts' mean target {v['analyst_target']:,} is below the price")
+    concerns.extend(v.get("concerns") or [])   # Screener.in / NSE cross-checks
     if not concerns:
         return "GOOD: quality growth at or below its sector P/E, in an uptrend"
     return "OK: " + "; ".join(concerns)
@@ -147,6 +148,15 @@ def render_multibagger(mb: dict) -> list[str]:
                 f"{m['promoter_pct'] if m['promoter_pct'] is not None else '-'}% "
                 f"({m.get('pledged_pct') if m.get('pledged_pct') is not None else '-'}%) | {pe} | "
                 f"{m.get('history') or '-'} | {m['note'] or m['chart']} |")
+        checked = [m for m in mb["rows"] if m.get("filings")]
+        if checked:
+            out += ["", "Filings check (Screener.in, latest quarter vs a year ago; warnings, not tests):"]
+            for m in checked:
+                f = m["filings"]
+                inst = f" FII+DII {f['inst_change_4q']:+.1f} pts/yr." if f.get("inst_change_4q") is not None else ""
+                warn = (" WARNING: " + "; ".join(f["concerns"])) if f["concerns"] else ""
+                out.append(f"- {m['symbol'].removesuffix('.NS')}: {f['quarter']} sales {f['q_sales_yoy']}% / "
+                           f"profit {f['q_profit_yoy']}%.{inst}{warn}")
         out += ["", f"Plan: {mb['plan']}. {mb['note']}"]
     else:
         out.append("No stock passes every multibagger test yet; the list fills as stocks qualify.")
@@ -259,6 +269,13 @@ def render_brief(r: dict) -> str:
                 f"{v['pe']} ({v['sector_pe']}) | {v['roe_pct']}% | {v['revenue_growth_pct']}% / {v['earnings_growth_pct']}% | "
                 f"**{verdict}** | {v['max_entry']:,.2f} | {v['stop']:,.2f} -{v['risk_pct']:.0f}% | "
                 f"{v['target']:,.2f} +{v['reward_pct']:.0f}% |")
+        out.append("\nFundamentals: " +", ".join(sorted({v.get("sources", "Yahoo") for v in value["picks"]}))
+                   + "; pledge: NSE filings.")
+        for v in value["picks"]:
+            x = v.get("screener") or {}
+            if x.get("quarter") and x.get("inst_change_4q") is not None:
+                out.append(f"- {v['symbol'].removesuffix('.NS')}: {x['quarter']} quarter sales {x.get('q_sales_yoy')}% / "
+                           f"profit {x.get('q_profit_yoy')}% YoY; FII+DII {x['inst_pct']}% ({x['inst_change_4q']:+.1f} pts in a year)")
         v = value["picks"][0]
         if v.get("concall"):
             out.append(f"\n{v['symbol'].removesuffix('.NS')} news: " +

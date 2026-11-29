@@ -45,8 +45,14 @@ those), GOOD (setup making money lately, money flow IN, no results in the hold, 
 news), OK (one risk; half size), AVOID (setup losing lately or bad news). Money flow =
 delivery % 20-day / 100-day average: say "funds are taking delivery".
 
+Sources: fundamentals are Screener.in (exchange filings, latest quarter) over Yahoo, promoter
+pledge from NSE; prices Upstox -> Yahoo -> NSE bhavcopy. Never quote Yahoo alone: when a
+number matters (debt, ROE, a profit jump), say which source it came from.
+
 ## Other requests
 
+- A list from the user ("pick the best of X, Y, Z", "swing or value?"): `tradingagents pick SYM1 SYM2 ... --markdown`;
+  print it, then one Judge line for the best (TAKE / HALF / SKIP). If every row is AVOID, say so; never force a pick.
 - Live ("did X trigger", "update"): `tradingagents alerts status [--gaps]`; one line per
   change (TRIGGERED, RAN PAST MAX = do not chase, STOP / TARGET HIT, value IN BUY ZONE).
   Never re-run the scan during market hours.

@@ -11,7 +11,7 @@ import typer
 from rich.table import Table
 
 from cli.breakout import _inr
-from cli.display import console
+from cli.console import console
 from tradingagents.journal import Journal
 
 app = typer.Typer(help="Your trade journal: entries, exits, charges, P&L and capital used.",

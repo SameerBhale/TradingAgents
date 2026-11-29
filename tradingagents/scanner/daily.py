@@ -506,6 +506,7 @@ def run_daily(capital: float = 500_000.0, risk_pct: float = 1.0, top: int = 10,
     universe = md.securities
     nifty = md.nifty
     market = E.market_frame(nifty, md.stocks)
+    S.warm_indicators([*md.stocks.values(), *getattr(md, "micro", {}).values(), *md.etfs.values()])
     inds = {s: S.indicators(d) for s, d in md.stocks.items()}
     micro_inds = {s: S.indicators(d) for s, d in getattr(md, "micro", {}).items()}
     S.add_rs_rank(inds, micro_inds)
@@ -538,8 +539,9 @@ def run_daily(capital: float = 500_000.0, risk_pct: float = 1.0, top: int = 10,
             continue
         if S.has_jump(tail):
             continue  # a demerger or unadjusted split in the last year: its levels are not real
+        shared: dict = {}
         for name in S.STRATEGIES:
-            if not bool(S.signals(name, tail, market).iloc[-1]):
+            if not bool(S.signals(name, tail, market, shared).iloc[-1]):
                 continue
             s = S.setup_for(name, row)
             if s is None or s.entry <= s.stop:

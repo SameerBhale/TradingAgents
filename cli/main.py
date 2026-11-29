@@ -5,14 +5,42 @@ from typing import Annotated
 import typer
 from rich.markup import escape
 
-from cli.display import console
+from cli.console import console
 from cli.models import AnalystType, AssetType
-from cli.prompts import filter_analysts_for_asset_type, parse_analysts
-from cli.run import run_analysis
-from tradingagents.backtest import iter_grid, run_backtest, summarize
-from tradingagents.default_config import DEFAULT_CONFIG
-from tradingagents.llm_clients.openai_client import SIGNED_IN_PROVIDERS
-from tradingagents.portfolio import load_portfolio
+
+# The market commands (scanner, setups, journal, alerts) never touch the LLM stack, so
+# langchain, the agent graph and the provider registry load on first use: importing them
+# up front was ~3-4 s of every market command. They stay attributes of this module
+# (``cli.main.run_backtest`` etc.), resolved on first access.
+MARKET_COMMANDS = frozenset({"breakout", "scan", "setups", "multibagger", "pick", "allocate", "calls",
+                             "alerts", "journal", "headlines", "market-status", "symbols"})
+_LAZY = {
+    "run_analysis": ("cli.run", "run_analysis"),
+    "filter_analysts_for_asset_type": ("cli.prompts", "filter_analysts_for_asset_type"),
+    "parse_analysts": ("cli.prompts", "parse_analysts"),
+    "iter_grid": ("tradingagents.backtest", "iter_grid"),
+    "run_backtest": ("tradingagents.backtest", "run_backtest"),
+    "summarize": ("tradingagents.backtest", "summarize"),
+    "DEFAULT_CONFIG": ("tradingagents.default_config", "DEFAULT_CONFIG"),
+    "SIGNED_IN_PROVIDERS": ("tradingagents.llm_clients.openai_client", "SIGNED_IN_PROVIDERS"),
+    "load_portfolio": ("tradingagents.portfolio", "load_portfolio"),
+}
+
+
+def __getattr__(name: str):
+    if name in _LAZY:
+        import importlib
+
+        module, attr = _LAZY[name]
+        value = getattr(importlib.import_module(module), attr)
+        globals()[name] = value
+        return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _lazy(name: str):
+    """A lazily imported name, honoring a value already set on the module (tests patch them)."""
+    return globals()[name] if name in globals() else __getattr__(name)
 
 # prompt_toolkit's win32 output module is importable only on Windows (it asserts
 # the platform at import time), so gate on the platform rather than catching the
@@ -85,19 +113,19 @@ def analyze(
         return
     if clear_checkpoints:
         from tradingagents.graph.checkpointer import clear_all_checkpoints
-        n = clear_all_checkpoints(DEFAULT_CONFIG["data_cache_dir"])
+        n = clear_all_checkpoints(_lazy("DEFAULT_CONFIG")["data_cache_dir"])
         console.print(f"[yellow]Cleared {n} checkpoint(s).[/yellow]")
     portfolio_context = None
     if portfolio:
         try:
-            portfolio_context = load_portfolio(portfolio)
+            portfolio_context = _lazy("load_portfolio")(portfolio)
         except ValueError as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(code=1) from None
 
     try:
         flags = {"ticker": ticker, "date": date, "analysts": analysts, "save": save, "show": show, "html": html}
-        run_analysis(checkpoint=checkpoint, portfolio=portfolio_context, flags=flags)
+        _lazy("run_analysis")(checkpoint=checkpoint, portfolio=portfolio_context, flags=flags)
     except _NO_CONSOLE_ERRORS:
         # A terminal with no console buffer cannot host the interactive prompts.
         # Emit one actionable line on stderr instead of a prompt_toolkit
@@ -129,6 +157,9 @@ def backtest(
     ),
 ):
     """Score past decisions over a grid of tickers and dates."""
+    iter_grid, run_backtest, summarize = _lazy("iter_grid"), _lazy("run_backtest"), _lazy("summarize")
+    load_portfolio, DEFAULT_CONFIG = _lazy("load_portfolio"), _lazy("DEFAULT_CONFIG")
+    parse_analysts, filter_analysts_for_asset_type = _lazy("parse_analysts"), _lazy("filter_analysts_for_asset_type")
 
     try:
         dates = iter_grid(start, end, every)
@@ -273,6 +304,37 @@ def multibagger(
         console.print(f"[red]{escape(str(exc))}[/red]")
         raise typer.Exit(code=1) from None
     raise typer.Exit(code=code)
+
+
+@app.command()
+def pick(
+    symbols: Annotated[list[str], typer.Argument(help="NSE symbols, e.g. CDSL LEMONTREE CYIENT")],
+    as_json: bool = typer.Option(False, "--json", help="Print as JSON"),
+    markdown: bool = typer.Option(False, "--markdown", help="Print as Markdown"),
+):
+    """Pick the best stock from your list and say if it is a SWING or a VALUE buy.
+
+    Same rules as /trade-setups (tested swing setups, money flow, value screen), with
+    fundamentals cross-checked on Screener.in (exchange filings) and NSE (pledge), not
+    Yahoo alone. A stock that fails both is reported as such, never forced.
+    """
+    import json as _json
+
+    from tradingagents.scanner.pick import pick as do_pick, render
+
+    try:
+        r = do_pick(symbols)
+    except (RuntimeError, ValueError) as exc:
+        console.print(f"[red]{escape(str(exc))}[/red]")
+        raise typer.Exit(code=1) from None
+    if as_json:
+        print(_json.dumps(r, indent=1, default=str))
+    elif markdown:
+        print(render(r))
+    else:
+        from rich.markdown import Markdown
+
+        console.print(Markdown(render(r)))
 
 
 @app.command()
@@ -511,38 +573,53 @@ def symbols(
         console.print(f"[dim]... {len(matches) - limit} more; raise --limit to see them[/dim]")
 
 
-# The plans `login` and `logout` take: the providers signed in to, not keyed.
-Plan = StrEnum("Plan", {name: name for name in SIGNED_IN_PROVIDERS})
+def _register_sign_in_commands():
+    """``login`` / ``logout``: their argument lists the signed-in providers, which needs the
+    provider registry (langchain), so they are added for every command but the market ones."""
+    SIGNED_IN_PROVIDERS = _lazy("SIGNED_IN_PROVIDERS")
+
+    # The plans `login` and `logout` take: the providers signed in to, not keyed.
+    Plan = StrEnum("Plan", {name: name for name in SIGNED_IN_PROVIDERS})
+
+    @app.command()
+    def login(plan: Annotated[Plan, typer.Argument(help="The plan to sign in with")]):
+        """Sign in with your ChatGPT Plus or Pro plan, for the chatgpt provider."""
+        from tradingagents.llm_clients import chatgpt_auth
+
+        try:
+            # One unwrapped line, so the sign-in address can be copied whole.
+            email = chatgpt_auth.sign_in(
+                say=lambda line: console.print(line, soft_wrap=True, markup=False, highlight=False))
+        except chatgpt_auth.ChatGPTAuthError as exc:
+            console.print(f"[red]{escape(str(exc))}[/red]")
+            raise typer.Exit(code=1) from None
+        console.print(f"[green]Signed in to ChatGPT as {escape(email)}.[/green]")
+
+    @app.command()
+    def logout(plan: Annotated[Plan, typer.Argument(help="The plan to sign out of")]):
+        """Sign out of your ChatGPT plan: revoke this machine's access and forget it."""
+        from tradingagents.llm_clients import chatgpt_auth
+
+        outcome = chatgpt_auth.sign_out()
+        if outcome == "revoked":
+            console.print("Signed out of ChatGPT.")
+        elif outcome == "forgotten":
+            console.print("[yellow]Signed out here, but OpenAI could not be reached to revoke the sign-in; "
+                          "it stays valid at OpenAI until it expires.[/yellow]")
+        else:
+            console.print("Not signed in to ChatGPT.")
 
 
-@app.command()
-def login(plan: Annotated[Plan, typer.Argument(help="The plan to sign in with")]):
-    """Sign in with your ChatGPT Plus or Pro plan, for the chatgpt provider."""
-    from tradingagents.llm_clients import chatgpt_auth
+def _is_worker_process() -> bool:
+    """A multiprocessing worker (the scanner computes indicators on every core) re-imports
+    this module; it runs no command, so it skips the LLM imports."""
+    import multiprocessing
 
-    try:
-        # One unwrapped line, so the sign-in address can be copied whole.
-        email = chatgpt_auth.sign_in(
-            say=lambda line: console.print(line, soft_wrap=True, markup=False, highlight=False))
-    except chatgpt_auth.ChatGPTAuthError as exc:
-        console.print(f"[red]{escape(str(exc))}[/red]")
-        raise typer.Exit(code=1) from None
-    console.print(f"[green]Signed in to ChatGPT as {escape(email)}.[/green]")
+    return multiprocessing.parent_process() is not None
 
 
-@app.command()
-def logout(plan: Annotated[Plan, typer.Argument(help="The plan to sign out of")]):
-    """Sign out of your ChatGPT plan: revoke this machine's access and forget it."""
-    from tradingagents.llm_clients import chatgpt_auth
-
-    outcome = chatgpt_auth.sign_out()
-    if outcome == "revoked":
-        console.print("Signed out of ChatGPT.")
-    elif outcome == "forgotten":
-        console.print("[yellow]Signed out here, but OpenAI could not be reached to revoke the sign-in; "
-                      "it stays valid at OpenAI until it expires.[/yellow]")
-    else:
-        console.print("Not signed in to ChatGPT.")
+if not (sys.argv[1:2] and sys.argv[1] in MARKET_COMMANDS) and not _is_worker_process():
+    _register_sign_in_commands()
 
 
 if __name__ == "__main__":

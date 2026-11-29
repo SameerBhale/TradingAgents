@@ -4,7 +4,7 @@ description: >-
   The 3-5 year MULTIBAGGER CANDIDATES watch list for NSE: a saved list that grows as stocks
   pass an SQGLP / 100-bagger screen (Rs 500-30,000 cr market cap, ROE >= 18%, low debt,
   3-year sales CAGR >= 15% and profit CAGR >= 20%, sales up every year, fair PEG, low promoter
-  pledge, above a rising 200-DMA) on official NSE filings + Yahoo. Each stock is NEW, HOLD,
+  pledge, above a rising 200-DMA) on official NSE filings + Yahoo, each listed stock cross-checked on Screener.in (latest quarter, fund and promoter holding). Each stock is NEW, HOLD,
   REVIEW or REMOVED, with the date and price it was added. Use only when the user types
   /multibagger or asks for "multibagger", "long term list", "3-5 year stocks".
 argument-hint: "[--refresh] [--no-micro]"

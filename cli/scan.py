@@ -11,7 +11,7 @@ from rich.panel import Panel
 from rich.table import Table
 
 from cli.breakout import _inr
-from cli.display import console
+from cli.console import console
 from tradingagents.dataflows import india
 from tradingagents.default_config import DEFAULT_CONFIG
 

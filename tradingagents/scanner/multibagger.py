@@ -27,7 +27,9 @@ The screen, on every scanned stock (top-500 caps and liquid micro caps):
 - Bonus (ranking only): promoter holding >= 40% (owner-operator), free cash flow positive.
 
 Data: annual results from NSE's XBRL filings (FY2017 onward, official) merged with Yahoo's
-last four years; promoter holding and pledge from NSE's shareholding filings.
+last four years; promoter holding and pledge from NSE's shareholding filings. Each stock on the
+list is also checked on Screener.in (latest quarter vs a year ago, FII+DII and promoter
+changes over four quarters): shown as warnings, not tests.
 
 The list is kept in ``~/.tradingagents/multibaggers.json``. Every run:
 
@@ -50,7 +52,7 @@ import pandas as pd
 
 from tradingagents.dataflows import india
 from tradingagents.dataflows.config import get_config
-from tradingagents.dataflows.vendors import nse_results
+from tradingagents.dataflows.vendors import nse_results, screener
 from tradingagents.dataflows.vendors.yahoo.bulk import annual_statements, fundamentals_snapshot
 from tradingagents.scanner import strategies as S
 from tradingagents.scanner.data import MarketData
@@ -286,6 +288,7 @@ def update(md: MarketData, today: date | None = None, path: str | None = None) -
     funds = fundamentals_snapshot(sorted(pool), stamp=stamp)
     shortlist = sorted({s for s, f in funds.items() if _prefilter(f)} | (set(active) & set(pool)))
     hist = annual_history(shortlist, stamp)
+    S.warm_indicators([pool[s] for s in shortlist])
     inds = {s: S.indicators(pool[s]) for s in shortlist}
     results = {s: evaluate(s, inds[s], funds.get(s) or {}, hist.get(s) or {}) for s in shortlist}
 
@@ -327,6 +330,15 @@ def update(md: MarketData, today: date | None = None, path: str | None = None) -
                      **{k: last.get(k) for k in ("mcap_cr", "roe_pct", "de_pct", "sales_cagr_pct", "profit_cagr_pct",
                                                   "pe", "peg", "promoter_pct", "pledged_pct", "sales_5y_cagr_pct",
                                                   "up_years_5", "history", "fcf_positive", "chart", "score")}})
+    # Second source: Screener.in (exchange filings, latest quarters) as warnings, not tests.
+    for r in rows:
+        try:
+            x = screener.checks(screener.company(r["symbol"], md.last))
+        except Exception:
+            x = {}
+        r["filings"] = ({"quarter": x.get("quarter"), "q_sales_yoy": x.get("q_sales_yoy"),
+                         "q_profit_yoy": x.get("q_profit_yoy"), "inst_change_4q": x.get("inst_change_4q"),
+                         "concerns": screener.concerns(x)} if x else {})
     order = {"NEW": 0, "HOLD": 1, "REVIEW": 2}
     rows.sort(key=lambda r: (order.get(r["status"], 3), -(r["score"] or 0)))
     # Next in line: not on the list and failing exactly one test (the one it needs to pass).
