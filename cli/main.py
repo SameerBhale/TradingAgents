@@ -486,6 +486,15 @@ def _register_journal():
 _register_journal()
 
 
+def _register_options():
+    from cli.options import app as options_app
+
+    app.add_typer(options_app, name="options")
+
+
+_register_options()
+
+
 @app.command()
 def headlines(
     ticker: str = typer.Argument(..., help="Stock, e.g. RELIANCE or TCS.NS"),

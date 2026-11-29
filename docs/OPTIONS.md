@@ -1,0 +1,84 @@
+# Intraday index option buying: research and the live rule
+
+`tradingagents options ...` and `/optiontrade`. Separate from the swing / value / multibagger code.
+Buying only (no selling), intraday only, Nifty 50 and Sensex.
+
+## The live rule
+
+Signals on the index's own 5-minute chart; risk managed in option premium points.
+
+| Step | Rule |
+|---|---|
+| Signal | 9 EMA below 21 EMA **and** price below the session average (VWAP without volume: an index has none), newly true on a red candle. Only each index's **first** crossover signal of the day counts; a second one means a choppy day. |
+| Confirm | The next candle breaks the signal candle's low (the user's "confirmation candle"). |
+| Buy | The **put one strike OTM** (tested best: OTM 2.60 / 4.81 vs ATM 2.05 / 3.33 vs ITM 1.74 / 2.56). Contract within 7 days of expiry. **Fixed rule: on expiry day the expiring contract only before 12:00; after 12:00 always the next expiry.** |
+| Filters | Fill between 10:00 and 13:00. India VIX above its 09:15 open (IV expanding). |
+| Stoploss | **20 premium points on Nifty, 60 on Sensex** (same risk: Sensex moves about 3x the points; a 20-point Sensex stop lost in every test), or the index going back above the 21 EMA. If the premium is under 20, the premium itself is the most you can lose. |
+| Target | Sell **half at +2x the stop** (Nifty +40, Sensex +120); hold the rest until a 5-min close above the 21 EMA. Everything out by 15:15. |
+| Frequency | One trade at a time, at most 3 a day. Trades usually run for hours, so in practice about 1 a day on signal days, about 30 a year; many days have none. |
+| Grade | BEST when the index's 5-day realized volatility is above India VIX (Thorp: options cheap against recent moves; 4.60 / 5.64 vs 1.67 / 4.75, but only 51 trades, so a label, not a filter), else GOOD. |
+| Size | Risk per lot is about Rs 1,300 (Nifty 20 x 65) or Rs 1,200 (Sensex 60 x 20). Keep it within 1-2% of trading capital per trade (full Kelly from these stats is 22-45%: far too aggressive). |
+
+## Backtest (one trade at a time, all costs)
+
+Data: Upstox 5-minute index and India VIX bars (Jan 2022 - Nov 2026). Option premiums are priced
+on every bar at the bar's worst and best index print with Black-Scholes on the real time left to the
+15:30 expiry bell (theta), IV = India VIX x a ratio fitted per index and days-to-expiry on 8,000+
+official NSE / BSE bhavcopy closes (checked on real OTM puts too: median error +2% Nifty, +4%
+Sensex). Costs: Rs 20 brokerage per order, STT, exchange, GST, stamp, SEBI, and 0.75% slippage per
+side (min 0.5 point). A bar touching both stop and target counts as the stop.
+
+| Period | Trades | Win % | Avg / trade | Profit factor | Longest losing run |
+|---|---|---|---|---|---|
+| 2022-24 (develop) | 79 | 41% | +31% of premium | 2.60 | 6 |
+| 2025-26 (unseen) | 61 | 53% | +51% of premium | 4.81 | 4 |
+
+By year (profit factor): 2022 3.06, 2023 **1.13**, 2024 4.67, 2025 5.63, 2026 4.20.
+
+Stress: double slippage 2.12 / 4.04; premiums 5% worse than the model at entry and exit 1.78 / 3.15;
+**10% worse on both 1.25 / 2.11**.
+
+Live check: `tradingagents options replay <date>` runs a day minute by minute through the live
+engine; replays of Sep-Nov 2026 matched the backtest's trades.
+
+**Honest caveats.** About 30 variants were tried to reach this rule (stops, strikes, filters), which
+flatters the result: expect live results clearly below the table. Most of the profit comes from a few
+big winners; runs of 4-6 losers are normal. A scoring bug (duplicate rows when combining Nifty and
+Sensex) was found by the replay check and fixed before these numbers. `options log` records the real
+NSE premium at every alert so the live record can confirm or reject the backtest.
+
+### Earlier version (index stop, superseded)
+
+Stop on the index's 21 EMA, ATM put, 10:00-12:00, one trade a day: 2.30 / 3.99. Replaced because the
+premium-point stop is tighter, easier to place as a broker order, and tested better.
+
+## What was tested and rejected (profit factor 2022-24 / 2025-26)
+
+| Setup (as published or as the user wrote it) | Result | Why rejected |
+|---|---|---|
+| Power of Stocks 5 EMA (PE 5-min, CE 15-min, 1:3) | 1.00 / 0.94 | No edge after costs and theta; 25% winners |
+| Opening-range breakout, 1:2 | 1.08 / 0.85 | Failed the unseen period |
+| Previous-day high / low + 20 SMA, 1:2 | 0.93 / 0.94 | No edge |
+| Close at day high -> buy CE overnight (BTST) | 0.75 / 1.26 | Unstable; overnight, not intraday |
+| EMA 9/21 + VWAP, fixed 1:2 | 0.97 / 1.00 | Breakeven; the trailing exit and filters made it the live rule |
+| User's 9/20 EMA + RSI(14) vs 9 SMA + ADX > 20 | 0.87 / 0.96 | No edge; with the confirmation candle 0.95 / 1.00 |
+| User's ORB retest + engulfing candle | 0.88 / 0.98 | No edge |
+| Any CALL version of the live rule | VIX up 1.53 / 0.37; VIX down 1.02 / 0.82 | Calls failed the unseen period: rallies come with falling IV |
+| Bank Nifty (monthly contracts only since Nov 2024) | 1.48 / 0.32 (12 trades) | Worked with weeklies, fails since they ended |
+| 5-20 point stop on Sensex | lost in every test (5-30% winners) | Sensex premiums move ~3x Nifty's; scaled to 60 |
+| 2nd / 3rd signal on the same index | 0.66 / 1.39 | Choppy days |
+| Entries after 13:00 | 0.47 / 0.40 | Too little time left, theta |
+| Aggressive sizing for total loss (competition style) | not tested | Against the minimum-risk goal |
+| ADX > 20 filter on the live rule | inconsistent | Already true for 80% of trades |
+| "No puts with RSI below 25" | removes the biggest winners | Oversold in a sell-off is when puts pay |
+
+Kept from the user's strategy: the confirmation candle (2.06 / 2.90 vs 1.66 / 1.99 without),
+"exit early, hold gains" (half at 1:2, trail the rest), "no setup, no trade".
+
+## Data notes
+
+- An index has no volume, so the "VWAP" is the session's running average of (H+L+C)/3.
+- Expiry calendar: every expiry listed in the official bhavcopies (Nifty Thursday -> Tuesday,
+  Bank Nifty weeklies ended Nov 2024, Sensex Friday -> Tuesday -> Thursday, holiday shifts).
+- Live premiums: NSE option chain (Nifty). BSE blocks scripts from its chain, so Sensex premiums
+  are the model estimate; check the broker before ordering.
