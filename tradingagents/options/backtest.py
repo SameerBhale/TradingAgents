@@ -54,6 +54,7 @@ class Variant:
     max_dte: float = 99.0    # skip contracts further than this many days from expiry
     prem_stop: float = 0.0   # >0: stop when the PREMIUM falls this many points (checked every bar, theta included)
     prem_target: float = 0.0 # premium points for the first half's target (0 = 2 x prem_stop)
+    scalp: bool = False      # True: the whole position exits at the premium target (no trailing half)
     max_trades: int = 0      # >0: overrides MAX_PER_DAY (per setup per index)
     chop_max: int = 0        # >0: skip a signal when this many signals of the setup already fired today
                              # (from 09:30, inside or outside the window): a flip-flopping, choppy day
@@ -143,7 +144,7 @@ def _exit_premium(o: Order, bars: pd.DataFrame, fill_ts, trail: pd.Series | None
     worst and best index print (theta and IV included), plus the index stop and the 21-EMA trail.
     Returns (exit_ts, avg exit premium, reason)."""
     stop_p, tgt_p = p_in - stop_pts, p_in + tgt_pts
-    legs = {"A": None, "B": None} if half else {"B": None}
+    legs = {"A": None} if half == "scalp" else {"A": None, "B": None} if half else {"B": None}
     pend_trail = False
     last_ts = fill_ts
     for ts, b in bars[bars.index >= fill_ts].iterrows():
@@ -273,7 +274,7 @@ def simulate(symbol: str, df5: pd.DataFrame, vix: pd.DataFrame, ords: list[Order
                 return option_price(symbol, spot, _s, o.side, w, _e, float(vix_open.get(pd.Timestamp(when).floor("5min"), vx)))
             tgt = v.prem_target or 2 * v.prem_stop
             x_ts, p_out, reason = _exit_premium(o, span, fill_ts, trails.get(o.trail) if o.trail else None, _price,
-                                                p_in, v.prem_stop, tgt, bool(v.half_r))
+                                                p_in, v.prem_stop, tgt, "scalp" if v.scalp else bool(v.half_r))
             when_out = x_ts.to_pydatetime() if hasattr(x_ts, "to_pydatetime") else x_ts
         p_stop = option_price(symbol, o.stop, strike, o.side, when_in, exp, vx)
         buy = p_in + max(p_in * SLIP, MIN_SLIP_PTS)

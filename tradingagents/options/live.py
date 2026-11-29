@@ -174,6 +174,7 @@ class Trade:
     vix: tuple = ()
     grade: str = "GOOD"
     rv5: float | None = None
+    exits: list = field(default_factory=list)    # [{"leg", "premium", "reason", "ts"}] for the journal
 
     def key(self) -> str:
         return f"{self.symbol}-{self.signal_ts:%H%M}"
@@ -218,15 +219,77 @@ def _round(x: float) -> float:
     return round(round(x / 0.05) * 0.05, 2)
 
 
+# ---------------------------------------------------------------- live ticks (seconds, not minutes)
+_ticks: dict[str, dict] = {}     # name -> {"minute": Timestamp, "open", "high", "low", "close"}
+
+
+def _fetch_ticks() -> dict[str, float]:
+    """Latest index prints: NSE (Nifty 50, India VIX) and BSE (Sensex). Missing ones are left out."""
+    out = {}
+    try:
+        r = _nse_session().get("https://www.nseindia.com/api/allIndices", timeout=8)
+        for x in r.json().get("data", []):
+            if x.get("index") == "NIFTY 50":
+                out["NIFTY"] = float(x["last"])
+            elif x.get("index") == "INDIA VIX":
+                out["VIX"] = float(x["last"])
+    except Exception as exc:
+        logger.debug("NSE ticks failed: %s", exc)
+    try:
+        r = requests.get("https://api.bseindia.com/BseIndiaAPI/api/getScripHeaderData/w?Debtflag=&scripcode=1"
+                         "&seriesid=", headers={"User-Agent": "Mozilla/5.0", "Referer": "https://www.bseindia.com/"},
+                         timeout=8)
+        out["SENSEX"] = float(str(r.json()["CurrRate"]["LTP"]).replace(",", ""))
+    except Exception as exc:
+        logger.debug("BSE tick failed: %s", exc)
+    return out
+
+
+def _with_tick(df: pd.DataFrame, name: str, clock: datetime) -> pd.DataFrame:
+    """Merge the ticks seen in the current minute (across 15-second polls) into a forming 1-min bar, so a
+    trigger or stop is caught within seconds instead of at the minute's close."""
+    tk = _ticks.get(name)
+    minute = pd.Timestamp(clock).floor("min")
+    if not tk or tk["minute"] != minute:
+        return df
+    bar = pd.DataFrame({"open": [tk["open"]], "high": [tk["high"]], "low": [tk["low"]], "close": [tk["close"]]},
+                       index=pd.DatetimeIndex([minute]))
+    if len(df) and minute in df.index:
+        row = df.loc[minute]
+        bar.loc[minute, "open"] = row["open"]
+        bar.loc[minute, "high"] = max(row["high"], tk["high"])
+        bar.loc[minute, "low"] = min(row["low"], tk["low"])
+        df = df.drop(index=minute)
+    return pd.concat([df, bar]).sort_index()
+
+
+def poll_ticks(clock: datetime | None = None) -> None:
+    clock = clock or datetime.now()
+    minute = pd.Timestamp(clock).floor("min")
+    for name, px in _fetch_ticks().items():
+        tk = _ticks.get(name)
+        if not tk or tk["minute"] != minute:
+            _ticks[name] = {"minute": minute, "open": px, "high": px, "low": px, "close": px}
+        else:
+            tk.update(high=max(tk["high"], px), low=min(tk["low"], px), close=px)
+
+
 def evaluate(d: date, now: datetime | None = None, live_quote: bool = True) -> list[Trade]:
     """Every trade of day d for the rule, from the bars available up to `now` (None = live)."""
+    live = now is None and d == date.today()
+    clock = now or datetime.now()
     vix1 = today_1m(VIX_KEY, d, now)
+    if live:
+        vix1 = _with_tick(vix1, "VIX", clock)
     cands = []
     for sym in SYMBOLS:
         one = today_1m(INDICES[sym]["key"], d, now)
+        if live:
+            one = _with_tick(one, sym, clock)
         if one.empty:
             continue
-        five = pd.concat([history_5m(sym, d), to_5m(one)])
+        done = one[one.index + pd.Timedelta(minutes=1) <= pd.Timestamp(clock)]   # signals: completed minutes only
+        five = pd.concat([history_5m(sym, d), to_5m(done)])
         five = five[~five.index.duplicated(keep="last")]
         orders = [o for o in emavwap(five, sym, trail=True, confirm=True) if o.signal_ts.date() == d]
         if orders and orders[0].side in SIDES:          # chop rule: the index's first signal only
@@ -243,7 +306,7 @@ def evaluate(d: date, now: datetime | None = None, live_quote: bool = True) -> l
     count = 0
     for sym, o, one, five in cands:
         t = Trade(sym, o.side, "ARMED", o.signal_ts, round(o.trigger, 2), round(o.stop, 2), note=o.note)
-        latest = one.index[-1] + pd.Timedelta(minutes=1)
+        latest = min(one.index[-1] + pd.Timedelta(minutes=1), pd.Timestamp(clock))
         free = (busy_until is None or busy_until <= o.signal_ts) and count < MAX_TRADES_DAY
         window = one[(one.index >= o.signal_ts) & (one.index < o.expires)]
         hit = window[window["low"] <= o.trigger]
@@ -306,6 +369,9 @@ def _manage(t: Trade, one: pd.DataFrame, five: pd.DataFrame, price) -> datetime 
         end = ts + pd.Timedelta(minutes=1)
         if ts.time() >= SQUARE_OFF:
             px = price(float(b["open"]), ts)
+            for leg, op in (("A", a_open), ("B", b_open)):
+                if op:
+                    t.exits.append({"leg": leg, "premium": round(px, 2), "reason": "15:15", "ts": ts})
             t.events.append(("squareoff", ts, f"15:15: sell {'everything' if a_open and b_open else 'the rest'} "
                                               f"(about {px:.1f})"))
             t.state = "CLOSED"
@@ -315,11 +381,16 @@ def _manage(t: Trade, one: pd.DataFrame, five: pd.DataFrame, price) -> datetime 
         if p_adv <= t.sl or b["high"] >= t.idx_stop:
             why = f"premium fell to the stoploss {t.sl:.2f}" if p_adv <= t.sl else \
                 f"{t.symbol} went back above {t.idx_stop:,.2f} (21 EMA)"
+            spx = t.sl if p_adv <= t.sl else price(t.idx_stop, ts)
+            for leg, op in (("A", a_open), ("B", b_open)):
+                if op:
+                    t.exits.append({"leg": leg, "premium": round(max(spx, 0.05), 2), "reason": "stop", "ts": ts})
             t.events.append(("stop", ts, f"STOP: {why}: sell {'everything' if a_open and b_open else 'the rest'}"))
             t.state = "CLOSED"
             return ts.to_pydatetime()
         if a_open and p_fav >= t.target:
             a_open = False
+            t.exits.append({"leg": "A", "premium": t.target, "reason": "target", "ts": ts})
             t.events.append(("half", ts, f"TARGET {t.target:.2f} reached: sell HALF"
                                          + (", hold the rest" if b_open else " (trade closed)")))
             t.state = "HALF_BOOKED" if b_open else "CLOSED"
@@ -332,6 +403,7 @@ def _manage(t: Trade, one: pd.DataFrame, five: pd.DataFrame, price) -> datetime 
             if k in e21.index and k >= pd.Timestamp(t.fill_ts).floor("5min") and five.loc[k, "close"] > e21[k]:
                 b_open = False
                 px = price(float(five.loc[k, "close"]), end)
+                t.exits.append({"leg": "B", "premium": round(px, 2), "reason": "trail", "ts": end})
                 t.events.append(("trail", end, f"move over ({t.symbol} 5-min close {five.loc[k, 'close']:,.2f} above "
                                                f"the 21 EMA {e21[k]:,.2f}): sell the "
                                                f"{'rest' if not a_open else 'trailing half'} (about {px:.1f})"
@@ -356,6 +428,8 @@ def card(t: Trade) -> str:
     head = "GET READY" if t.state == "ARMED" else "BUY"
     lines = [f"**{head}: {contract(t)}**  (expiry {exp_txt}, 1 strike OTM)  [{t.grade}]"]
     if t.state == "ARMED":
+        lines.append(f"Add to watchlist now: **{t.symbol} {t.expiry:%d %b} {t.strike:.0f} {t.side}** "
+                     f"(search \"{t.symbol} {t.strike:.0f} {t.side}\" and pick the {t.expiry:%d %b} expiry)")
         lines.append(f"Buy only if {t.symbol} falls below **{t.trigger:,.2f}** before "
                      f"{t.signal_ts + timedelta(minutes=5):%H:%M}. You will get a BUY alert when it does.")
         lines.append(f"Price: about {t.entry:.2f} (estimate)")
@@ -371,8 +445,9 @@ def card(t: Trade) -> str:
     if t.grade == "BEST":
         lines.append(f"Grade BEST: {t.symbol} moved more in the last 5 days ({t.rv5:.1f}% vol) than India VIX "
                      f"prices in: options are cheap.")
-    lines.append(f"Why: {t.symbol} 5-min chart turned down (9 EMA below 21 EMA, price below VWAP) and broke "
-                 f"{t.trigger:,.2f}; India VIX rising ({vnow:.2f} vs {vopen:.2f} at open).")
+    confirm = "a break below {:,.2f} will confirm it" if t.state == "ARMED" else "the break below {:,.2f} confirmed it"
+    lines.append(f"Why: {t.symbol} 5-min chart turned down (9 EMA below 21 EMA, price below VWAP); "
+                 f"{confirm.format(t.trigger)}; India VIX rising ({vnow:.2f} vs {vopen:.2f} at open).")
     lot = {"NIFTY": 65, "SENSEX": 20}[t.symbol]
     tips = [f"Place the stoploss order in your broker right after you buy. Risk is about Rs "
             f"{stop_pts * lot:,.0f} per lot: keep it within 1-2% of your trading capital."]
@@ -440,6 +515,7 @@ def cycle(send: bool = True) -> list[str]:
     d = now.date()
     st = _state(d)
     msgs = []
+    poll_ticks(now)
     for t in evaluate(d):
         k_entry = t.key()
         if t.fill_ts and k_entry in st.get("entries", {}):   # keep the levels sent in the BUY alert
@@ -449,32 +525,79 @@ def cycle(send: bool = True) -> list[str]:
             ev_id = f"{t.key()}:{k}"
             if ev_id in st["sent"]:
                 continue
-            subject = f"[Option] {EVENT_SUBJECT.get(k, k)}: {contract(t)}"
+            subject = f"[Option] {EVENT_SUBJECT.get(k, k)}: {contract(t)}" +                 (f" ({t.expiry:%d %b} expiry)" if t.expiry else "")
             if k == "entry":
                 subject += f" @ {t.entry:.2f}, SL {t.sl:.2f}, T {t.target:.2f}"
             body = card(t) + "\n\nIntraday only. Not investment advice; you place every order."
             if send:
-                from tradingagents.alerts import send_email
+                from tradingagents.options.notify import send as notify
                 try:
-                    send_email(subject, body)
+                    notify(subject, body)
                 except Exception as exc:
-                    logger.warning("mail failed: %s", exc)
+                    logger.warning("alert failed: %s", exc)
                     continue
             st["sent"].append(ev_id)
+            if k in ("armed", "entry"):
+                try:
+                    from tradingagents.options import journal
+                    journal.record(t, "alert")
+                except Exception as exc:
+                    logger.warning("journal failed: %s", exc)
             if k == "entry":
                 st.setdefault("entries", {})[k_entry] = {"entry": t.entry, "sl": t.sl, "target": t.target}
             if k != "armed":
                 _log_call(t, k)
             msgs.append(f"{subject}\n{body}")
+    noon = _noon_update(d, now, st, send)
+    if noon:
+        msgs.append(noon)
     _save_state(d, st)
     return msgs
+
+
+NOON = time(12, 0)
+
+
+def _noon_update(d: date, now: datetime, st: dict, send: bool) -> str | None:
+    """Once a day at 12:00: if no BUY has been sent yet, say so (silent on holidays: no data)."""
+    if now.time() < NOON or st.get("noon_sent"):
+        return None
+    if any(x.endswith(":entry") for x in st["sent"]):
+        st["noon_sent"] = "had a trade"
+        return None
+    if today_1m(INDICES["NIFTY"]["key"], d).empty:      # holiday / no data: stay quiet
+        return None
+    subject = "[Option] No trade yet today"
+    body = (f"12:00 update: no option trade so far today ({d:%a %d %b}). The setup did not appear on Nifty or "
+            f"Sensex. New entries are allowed until 13:00; you will get an alert if one comes. If nothing by 13:00, "
+            f"today is a no-trade day: no setup, no trade.")
+    if send:
+        from tradingagents.options.notify import send as notify
+        try:
+            notify(subject, body)
+        except Exception as exc:
+            logger.warning("noon update failed: %s", exc)
+            return None
+    st["noon_sent"] = now.isoformat(timespec="seconds")
+    return subject + "\n" + body
 
 
 def watch(every_sec: int = 15, send: bool = True) -> None:
     """Run 09:15-15:30 (Task Scheduler starts it at 09:14), checking every `every_sec` seconds."""
     while True:
         now = datetime.now()
+        try:
+            from tradingagents.options.bot import heartbeat
+            heartbeat()
+        except Exception:
+            pass
         if now.weekday() >= 5 or now.time() >= CLOSE:
+            try:
+                from tradingagents.options import journal
+                _time.sleep(90) if now.weekday() < 5 and now.time() < time(15, 31) else None
+                journal.settle()
+            except Exception as exc:
+                logger.warning("journal settle failed: %s", exc)
             return
         if now.time() >= OPEN:
             try:
@@ -492,12 +615,18 @@ def now_text() -> str:
         return ""
     st = _state(now.date())
     out = []
+    poll_ticks(now)
     for t in evaluate(now.date()):
         if t.state not in ("ARMED", "ACTIVE", "HALF_BOOKED", "TRAILED"):
             continue
         e = st.get("entries", {}).get(t.key())
         if e:
             t.entry, t.sl, t.target = e["entry"], e["sl"], e["target"]
+        try:
+            from tradingagents.options import journal
+            journal.record(t, "optiontrade")
+        except Exception as exc:
+            logger.warning("journal failed: %s", exc)
         out.append(card(t))
     return "\n\n".join(out)
 

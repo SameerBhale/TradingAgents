@@ -34,8 +34,15 @@ tradingagents options now
 - "backtest", "is it profitable", "win rate": `tradingagents options backtest`; quote the table
   (2022-24 = development, 2025-26 = unseen test).
 - "log", "how did live alerts do": `tradingagents options log`.
-- Alerts: `tradingagents options watch` mails every event from 09:15 to 15:30, whether or not the
-  user took the trade (scripts/register_option_alerts.ps1; Gmail checked with `tradingagents alerts test`).
+- Every trade shown or alerted is recorded automatically and settled after the close.
+  "my option trades", "how did your trades do", "review": `tradingagents options review`; print the
+  table and its summary line. Below 20 closed trades, say it is too early to change the rule.
+- The user says they took / skipped a trade, or how it went ("bought at 98, sold at 135", "skipped,
+  was late"): `tradingagents options feedback <id or part of it> "<their words>" --took` (or
+  `--skipped`); confirm in one line.
+- Alerts: `tradingagents options watch` sends every event from 09:15 to 15:30 to Telegram (or Gmail),
+  whether or not the user took the trade (scripts/register_option_alerts.ps1). Check with
+  `tradingagents options alert-test`; chat id via `tradingagents options telegram-chatid`.
 - Calls, Bank Nifty, option selling, same-day-expiry contracts after 12:00, overnight holds: not
   offered (tested and failed, or against the user's fixed rules; docs/OPTIONS.md). Say so in one line.
 

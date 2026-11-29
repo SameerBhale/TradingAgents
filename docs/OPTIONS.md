@@ -52,6 +52,28 @@ NSE premium at every alert so the live record can confirm or reject the backtest
 Stop on the index's 21 EMA, ATM put, 10:00-12:00, one trade a day: 2.30 / 3.99. Replaced because the
 premium-point stop is tighter, easier to place as a broker order, and tested better.
 
+## Alerts
+
+`options watch` (Task Scheduler, 09:14 weekdays) checks every 15 seconds (live NSE / BSE index prints merged into the forming minute, so triggers and stops alert within ~15 s; signals still use completed 5-min candles only) and sends GET READY / BUY /
+SELL HALF / SELL REST / STOPLOSS / SQUARE OFF / CANCELLED. Channel: Telegram when
+`TA_TELEGRAM_BOT_TOKEN` and `TA_TELEGRAM_CHAT_ID` are in `.env` (bot from @BotFather; chat id from
+`options telegram-chatid`), else Gmail; `TA_OPTIONS_ALERTS=telegram|email|both` overrides.
+`options alert-test` sends a sample. At 12:00, if no BUY has been sent that day, a "No trade yet today" update is sent (entries still possible until 13:00; silent on holidays). The PC must be on and awake 09:14-15:30.
+
+Status bot (`TA-Options-Bot`, at logon, always on): message the Telegram bot anything and it replies:
+in market hours the live trade or "no trade right now", today's trades, and how long ago the watcher
+checked (warns if it stopped); outside market hours "System ON, market closed", the next session and
+the last trade. "review" lists recent trades. Only TA_TELEGRAM_CHAT_ID gets answers. Both tasks run
+windowless via `scripts/run_headless.py` (logs in ~/.tradingagents/options/) and on battery.
+
+## Trade record (to improve the rule)
+
+Every trade given to the user (shown by /optiontrade or mailed) is saved in
+`~/.tradingagents/options/trades.json` with the levels given and the live NSE premium, settled after
+the close by replaying the day through the same engine, and can carry the user's feedback
+(`options feedback <id> "note" --took/--skipped`). `options review` shows each trade and the live win
+rate / profit factor next to the backtest. No rule change before 20 closed trades.
+
 ## What was tested and rejected (profit factor 2022-24 / 2025-26)
 
 | Setup (as published or as the user wrote it) | Result | Why rejected |
@@ -65,6 +87,8 @@ premium-point stop is tighter, easier to place as a broker order, and tested bet
 | User's ORB retest + engulfing candle | 0.88 / 0.98 | No edge |
 | Any CALL version of the live rule | VIX up 1.53 / 0.37; VIX down 1.02 / 0.82 | Calls failed the unseen period: rallies come with falling IV |
 | Bank Nifty (monthly contracts only since Nov 2024) | 1.48 / 0.32 (12 trades) | Worked with weeklies, fails since they ended |
+| Bullish (calls), premium stops, 5 setups x ATM/OTM (Nov 30 re-test) | best: user's RSI trend + confirm, OTM, VIX up 1.46 / 1.28 | Fails the stress test: premiums 5% worse -> 0.81 / 0.70; ~30% winners, 10-12 loss streaks |
+| "90% win rate" scalps: whole trade out at +2 to +10 pts, stop 20-40 | win 55-86%, never 90%; every version loses in at least one period (e.g. +5/-20: 0.58 / 1.22) | Costs eat small targets; one loss wipes out 4-8 wins. 90% win rates exist only in option SELLING (excluded: rare, huge losses) |
 | 5-20 point stop on Sensex | lost in every test (5-30% winners) | Sensex premiums move ~3x Nifty's; scaled to 60 |
 | 2nd / 3rd signal on the same index | 0.66 / 1.39 | Choppy days |
 | Entries after 13:00 | 0.47 / 0.40 | Too little time left, theta |

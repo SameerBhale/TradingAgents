@@ -8,6 +8,23 @@ from datetime import date, datetime, time
 
 import typer
 
+def _headless_log(name: str) -> None:
+    """Under pythonw (scheduled tasks, no window) stdout/stderr are None and the first write crashes the
+    process: send them to ~/.tradingagents/options/<name>.log instead."""
+    import logging
+    import sys
+
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    d = os.path.join(os.path.expanduser("~"), ".tradingagents", "options")
+    os.makedirs(d, exist_ok=True)
+    fh = open(os.path.join(d, f"{name}.log"), "a", encoding="utf-8", buffering=1)
+    sys.stdout = sys.stdout or fh
+    sys.stderr = sys.stderr or fh
+    logging.basicConfig(stream=fh, level=logging.WARNING, format="%(asctime)s %(levelname)s %(message)s",
+                        force=True)
+
+
 app = typer.Typer(help="Intraday index option buying: the backtested put setup, live alerts, replay, backtest.",
                   no_args_is_help=True)
 
@@ -28,9 +45,10 @@ def watch(
     dry_run: bool = typer.Option(False, "--dry-run", help="Print alerts instead of mailing"),
     once: bool = typer.Option(False, "--once", help="One check, then exit"),
 ):
-    """09:15-15:30: mail ARMED / BUY / BOOK HALF / TRAIL EXIT / STOP HIT / SQUARE OFF as they happen."""
+    """09:15-15:30: send GET READY / BUY / SELL HALF / SELL REST / STOPLOSS / SQUARE OFF as they happen."""
     from tradingagents.options import live
 
+    _headless_log("watch")
     if once:
         for m in live.cycle(send=not dry_run):
             print(m, "\n")
@@ -101,3 +119,71 @@ def log(n: int = typer.Option(20, "--last", help="How many entries")):
     for r in rows:
         print(f"{r['at'][:16]}  {r['event']:9s} {r['contract']:20s} entry {r.get('entry')}  SL {r.get('sl')}  "
               f"T {r.get('target')}  premium now {r.get('premium_now', '-')}")
+
+
+@app.command("review")
+def review():
+    """Every option trade given to you, its outcome (settled after the close) and your feedback."""
+    from tradingagents.options import journal
+
+    print(journal.review())
+
+
+@app.command("feedback")
+def feedback(
+    trade: str = typer.Argument(..., help="Trade id from `options review` (or a unique part of it)"),
+    note: str = typer.Argument("", help="What happened, e.g. 'bought 98, sold 135'"),
+    took: bool = typer.Option(None, "--took/--skipped", help="Did you take the trade?"),
+):
+    """Tell the journal whether you took a trade and how it went for you."""
+    from tradingagents.options import journal
+
+    try:
+        r = journal.feedback(trade, took, note)
+    except ValueError as exc:
+        print(exc)
+        raise typer.Exit(code=1) from None
+    print(f"Noted on {r['id']} ({r['contract']}).")
+
+
+@app.command("telegram-chatid")
+def telegram_chatid():
+    """Find your Telegram chat id: message your bot once, then run this."""
+    from tradingagents.options import notify
+
+    try:
+        chats = notify.find_chat_id()
+    except RuntimeError as exc:
+        print(exc)
+        raise typer.Exit(code=1) from None
+    if not chats:
+        print("No messages yet: open your bot in Telegram, press Start (or send 'hi'), then run this again.")
+    for cid, name in chats:
+        print(f"TA_TELEGRAM_CHAT_ID={cid}    ({name})")
+
+
+@app.command("alert-test")
+def alert_test():
+    """Send a test option alert on the configured channel (Telegram and/or Gmail)."""
+    from tradingagents.options import notify
+
+    try:
+        notify.send("[Option] TEST: alerts are working",
+                    "**BUY: NIFTY 25,550 PE** (sample, not a trade)\nPrice: **62.00 - 64.00**\n"
+                    "Stoploss: **42.00** (20 points)\nTarget: **102.00+**")
+    except RuntimeError as exc:
+        print(exc)
+        raise typer.Exit(code=1) from None
+    print(f"Test alert sent via: {', '.join(notify.channels())}")
+
+
+@app.command("bot")
+def bot(status: bool = typer.Option(False, "--status", help="Print the reply to 'hi' and exit")):
+    """Always-on Telegram bot: message it anything and it replies with the system status."""
+    from tradingagents.options import bot as tbot
+
+    _headless_log("bot")
+    if status:
+        print(tbot.status_text("hi"))
+        return
+    tbot.run()
