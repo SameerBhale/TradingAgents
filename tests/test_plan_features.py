@@ -79,6 +79,32 @@ def test_call_outcomes():
 
 
 @pytest.mark.unit
+def test_call_gap_below_stop_is_invalidated_not_a_win():
+    call = {"as_of": "2026-10-01", "entry_type": "open", "entry": 540.0, "stop": 486.0, "target": 648.0,
+            "hold_sessions": 120}
+    gap = _bars([540, 466, 480, 490] + [490] * 10)
+    res = calls.outcome(call, gap)
+    assert res["status"] == "invalidated"
+    assert "ret_pct" not in res
+
+
+@pytest.mark.unit
+def test_call_after_bonus_is_replayed_on_adjusted_prices():
+    # Logged at 1822 before a 1:1 bonus; Yahoo now shows that day at ~911.
+    call = {"as_of": "2026-10-01", "entry_type": "open", "entry": 1822.7, "stop": 1581.5, "target": 2305.1,
+            "hold_sessions": 120, "ref_close": 1822.7}
+    bars = _bars([911.35, 915, 905, 907] + [907] * 5)
+    res = calls.outcome(call, bars)
+    assert res["split_factor"] == 2.0
+    assert res["status"] == "open"
+    assert abs(res["ret_pct"]) < 2
+    # A buy-stop a few percent above the close is not mistaken for a split.
+    swing = {"as_of": "2026-10-01", "entry_type": "stop", "entry": 104.0, "stop": 98.0, "target": 115.0,
+             "hold_sessions": 20}
+    assert "split_factor" not in calls.outcome(swing, _bars([100, 105, 106] + [106] * 5))
+
+
+@pytest.mark.unit
 def test_calls_record_dedupe_feedback_and_review(tmp_path):
     path = str(tmp_path / "calls.jsonl")
     setups = {
