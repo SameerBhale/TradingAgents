@@ -8,7 +8,7 @@ description: >-
   and top 3 value buys (3-12 months), with BEST / BETTER / GOOD / OK / AVOID verdicts; liquid
   micro caps included with a caution. No money or quantity. Use for /trade-setups,
   /trade-setup, "setups", "what to buy", "swing setups", "value buy", "how long to hold".
-argument-hint: "[--top 5] [--value 3] [--with-core] [--no-micro] [--refresh]"
+argument-hint: "[-all] [--with-core] [--top 5] [--value 3] [--no-micro] [--refresh]"
 ---
 
 # trade-setups
@@ -21,11 +21,14 @@ The scanner owns every number: never invent or change a price, level or date.
 tradingagents setups --brief --strict
 ```
 
-`--strict` is the user's standing choice (2026-11-30): only BEST / BETTER / GOOD swing and GOOD value are
-shown; OK and AVOID are hidden but still logged and scored by `calls review`. Drop `--strict` only when
-the user asks for "all" setups. When strict leaves nothing, say "No BEST or GOOD trade today: no trade."
+`--strict` is the user's standing choice (2026-11-30): swing shows only BEST / BETTER / GOOD (OK and AVOID
+hidden); value shows GOOD and OK (fundamentally sound), AVOID hidden. Hidden ideas are still logged and
+scored by `calls review`. When strict leaves no swing trade, say "No BEST or GOOD swing trade today."
+- `-all`, `--all` or "all": `tradingagents setups --brief --all` (every grade, plus the core and the
+  multibagger list; replaces --strict). Print the multibagger section as given.
+- "with core" (without all): `tradingagents setups --brief --strict --with-core`.
 Pass the user's arguments. `--with-core` only when asked. The multibagger list is NOT part
-of this (it is /multibagger). If the header date is older than the last session, say so
+of this (it is /multibagger) except with `--all`. If the header date is older than the last session, say so
 and re-run with `--refresh` after 18:00 IST. Do not open the JSON or docs unless the user
 asks "why" about a pick (`~/.tradingagents/scans/setups-<date>.json`, docs/STRATEGY.md).
 

@@ -266,7 +266,8 @@ def setups(
                                help="Include micro caps trading Rs 25 crore+ a day (cautioned)"),
     multibagger: bool = typer.Option(False, "--multibagger/--no-multibagger",
                                      help="Also update and show the 3-5 year multibagger list (see `multibagger`)"),
-    strict: bool = typer.Option(False, "--strict", help="Show only BEST / BETTER / GOOD swing and GOOD value (all are still logged)"),
+    strict: bool = typer.Option(False, "--strict", help="Swing: only BEST / BETTER / GOOD; value: no AVOID (all are still logged)"),
+    show_all: bool = typer.Option(False, "--all", help="Everything: every grade, plus the core and the multibagger list"),
 ):
     """Top 5 swing setups (short term) and top 3 value buys (medium/long term).
 
@@ -275,6 +276,9 @@ def setups(
     Yahoo sessions are filled from NSE's bhavcopy. Best run after 18:00 IST.
     """
     from cli.setups import setups_command
+
+    if show_all:
+        with_core, multibagger, strict = True, True, False
 
     try:
         code = setups_command(top, value, refresh, as_json, markdown, no_news, with_core, mode.lower(), micro,

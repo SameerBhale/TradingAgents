@@ -280,6 +280,8 @@ def render_brief(r: dict) -> str:
         if v.get("concall"):
             out.append(f"\n{v['symbol'].removesuffix('.NS')} news: " +
                        " | ".join(_clip(n["title"], 80) for n in v["concall"][:2]))
+    if (r.get("multibagger") or {}).get("screened") is not None:      # only with --multibagger / --all
+        out += render_multibagger(r["multibagger"])
     core = r.get("core") or {}
     if core.get("picks"):                 # only present with --with-core
         out += ["", f"## CORE - momentum, top 20 (monthly review {core.get('review_on', '')}; "
@@ -414,10 +416,11 @@ def setups_command(top: int, value_top: int, refresh: bool, as_json: bool, markd
 
 
 STRICT_GRADES = ("BEST", "BETTER", "GOOD")
+STRICT_VALUE = ("BEST", "BETTER", "GOOD", "OK")      # value: OK kept (fundamentally sound; user's choice)
 
 
 def strict_view(r: dict) -> dict:
-    """Only BEST / BETTER / GOOD swing ideas and GOOD (or better) value picks; OK and AVOID are hidden.
+    """Only BEST / BETTER / GOOD swing ideas (OK and AVOID hidden) and value picks without AVOID.
     Every idea is still logged and scored by `calls review`, so the hidden ones can be compared later."""
     import copy
 
@@ -433,15 +436,15 @@ def strict_view(r: dict) -> dict:
             f"Strict mode: {hidden} OK / AVOID swing idea(s) hidden." + ("" if keep else " No BEST or GOOD swing trade today: no trade.")]
     val = r.get("value") or {}
     if val.get("picks") is not None:
-        vk = [v for v in val["picks"] if v["verdict"].split(":")[0].split(" [")[0].strip() in STRICT_GRADES]
+        vk = [v for v in val["picks"] if v["verdict"].split(":")[0].split(" [")[0].strip() in STRICT_VALUE]
         vh = len(val["picks"]) - len(vk)
         for n, v in enumerate(vk, 1):
             v["rank"] = n
         val["picks"] = vk
         if not vk:
-            val["note"] = f"Strict mode: no GOOD value buy today ({vh} OK / AVOID hidden): no trade."
+            val["note"] = f"Strict mode: no value buy today ({vh} AVOID hidden): no trade."
         elif vh:
-            sw["notes"] = list(sw.get("notes") or []) + [f"Strict mode: {vh} OK / AVOID value pick(s) hidden."]
+            sw["notes"] = list(sw.get("notes") or []) + [f"Strict mode: {vh} AVOID value pick(s) hidden."]
     return r
 
 
