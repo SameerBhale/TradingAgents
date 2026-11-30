@@ -280,6 +280,17 @@ def render_brief(r: dict) -> str:
         if v.get("concall"):
             out.append(f"\n{v['symbol'].removesuffix('.NS')} news: " +
                        " | ".join(_clip(n["title"], 80) for n in v["concall"][:2]))
+    core = r.get("core") or {}
+    if core.get("picks"):                 # only present with --with-core
+        out += ["", f"## CORE - momentum, top 20 (monthly review {core.get('review_on', '')}; "
+                    f"{core.get('invested_pct', 100)}% invested, {core.get('mode', '')} mode)", "",
+                "| # | Stock | Cap | 12m return | Action | Price | Stop (-15%) |", "|---|---|---|---|---|---|---|"]
+        for p in core["picks"]:
+            out.append(f"| {p['rank']} | {p['name']} ({p['symbol'].removesuffix('.NS')}) | {p['cap']} | "
+                       f"{p.get('ret_12_1_pct', 0):+.0f}% | {p['action']} | {p['close']:,.2f} | {p['stop']:,.2f} |")
+        if core.get("sells"):
+            out.append("SELL (dropped out of the top group): " + ", ".join(
+                (s.get("symbol", "") if isinstance(s, dict) else str(s)).removesuffix(".NS") for s in core["sells"]))
     out += ["", "BEST > BETTER > GOOD (full size) > OK (half) > AVOID. MICRO: half of that. [MB] = on the "
                 "multibagger list. Not investment advice."]
     return "\n".join(out)
