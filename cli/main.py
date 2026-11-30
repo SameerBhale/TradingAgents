@@ -372,6 +372,19 @@ def allocate(
         console.print(Markdown(text))
 
 
+@app.command("weekly")
+def weekly(dry_run: bool = typer.Option(False, "--dry-run", help="Print instead of sending")):
+    """Saturday summary on Telegram / Gmail: swing & value calls, option trades, paper test, data."""
+    from tradingagents import weekly as wk
+
+    for subject, body in wk.send(dry_run=dry_run):
+        print(subject)
+        print(body)
+        print()
+    if not dry_run:
+        print("Sent.")
+
+
 calls_app = typer.Typer(help="Every published call, its real outcome, and your feedback.", no_args_is_help=True)
 app.add_typer(calls_app, name="calls")
 

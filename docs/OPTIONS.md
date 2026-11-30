@@ -66,6 +66,14 @@ checked (warns if it stopped); outside market hours "System ON, market closed", 
 the last trade. "review" lists recent trades. Only TA_TELEGRAM_CHAT_ID gets answers. Both tasks run
 windowless via `scripts/run_headless.py` (logs in ~/.tradingagents/options/) and on battery.
 
+**As a hedge for swing trades** (Nov 30 check): put P&L per lot averaged Rs 2,171 a month in months the Nifty
+fell 3%+, Rs 252 in months it rose 3%+ (monthly correlation -0.25), but Rs ~0 in the worst month (Mar 2026,
+-11%: the setup rarely fired). A diversifier, not insurance: one lot is far too small to offset a swing book.
+
+**Weekly summary**: `tradingagents weekly` (task TA-Weekly, Saturdays 10:00, scripts/register_weekly.ps1)
+sends two messages: swing & value calls (closed this week, open positions, record) and options (the week's
+put trades and live record, the call paper test, the data collected).
+
 ## Trade record (to improve the rule)
 
 Every trade given to the user (shown by /optiontrade or mailed) is saved in
@@ -114,6 +122,10 @@ After 3-6 months: backtest OI / PCR / order-book-imbalance setups on it, under t
 | Calls, 3rd re-test (Nov 30): pure 9/20 and 9/21 EMA crossover (with/without confirm candle, daily-uptrend filter), 9/21+VWAP on gap-down / gap-up / uptrend days, oversold-RSI bounce; ATM/ITM/OTM, VIX up or not, 10-13 or 09:30-14:30 (~150 variants) | best: 9/20 cross + confirm, OTM, VIX up, 10-13: 1.98 / 1.44 | Fails the stress test: premiums 5% worse -> 1.25 / 0.91 |
 | Calls + volume confirmation: signal candle's traded value in the 10 largest Nifty stocks >= 1.2 / 1.5 / 2x its normal for that time of day (~110 variants) | develop up to 7.4, unseen 0.0-1.4 | Classic overfit: the more volume demanded, the better 2022-24 and the worse 2025-26. On the live put rule it halves trades with no consistent gain |
 | "Morning Tea" 9:15 first-candle (index proxy: break of the 09:15-09:20 candle, stop its other end, exit 09:45 / 10:30) | CE 0.49-0.71 / 0.42-0.91; PE 0.47-0.97 / 0.79-1.45 | No edge on the index after costs. The original is a 30-second stock-option scalp; that data isn't available here |
+| Open interest from the official end-of-day F&O files (Nifty, 2022-26, all strikes; used the next day only): put/call ratio as a filter on the put rule (skip high-PCR days) | 2.44 -> 2.93-3.54 / 5.16 -> 2.78-3.46 | Inconsistent: the puts it removes lost in 2022-24 but were big winners in 2025-26 |
+| Calls only on high put/call-ratio days (high PCR = next day up +17 / +11 bp, the one consistent OI fact) | 0.14-0.31 / 4.1-7.4 | Loses 2022-24, wins 2025-26: luck, not an edge (7-41 trades) |
+| OI-wall breakout ("short covering"): 5-min close through yesterday's biggest call-OI strike (CE) / put-OI strike (PE), trail 21 EMA | CE 0.58-1.02 / 0.46-1.23; PE 1.19-1.59 / 1.44-2.33 | PE fails the 5% premium stress (0.70-0.97 in 2022-24) |
+| Stocks-in-Play 5-min ORB on stock options (Zarattini et al. 2024; top-1/3/5 F&O stocks by opening relative volume, stop 10% ATR, hold to close) | underlying 0.38-0.51 / 0.44-0.49; options 0.25-0.43 | Dropped (user chose index options only); 5-min bars cannot resolve the tiny stop |
 | "90% win rate" scalps: whole trade out at +2 to +10 pts, stop 20-40 | win 55-86%, never 90%; every version loses in at least one period (e.g. +5/-20: 0.58 / 1.22) | Costs eat small targets; one loss wipes out 4-8 wins. 90% win rates exist only in option SELLING (excluded: rare, huge losses) |
 | 5-20 point stop on Sensex | lost in every test (5-30% winners) | Sensex premiums move ~3x Nifty's; scaled to 60 |
 | 2nd / 3rd signal on the same index | 0.66 / 1.39 | Choppy days |
