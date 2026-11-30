@@ -18,9 +18,12 @@ The scanner owns every number: never invent or change a price, level or date.
 ## Run
 
 ```bash
-tradingagents setups --brief
+tradingagents setups --brief --strict
 ```
 
+`--strict` is the user's standing choice (2026-11-30): only BEST / BETTER / GOOD swing and GOOD value are
+shown; OK and AVOID are hidden but still logged and scored by `calls review`. Drop `--strict` only when
+the user asks for "all" setups. When strict leaves nothing, say "No BEST or GOOD trade today: no trade."
 Pass the user's arguments. `--with-core` only when asked. The multibagger list is NOT part
 of this (it is /multibagger). If the header date is older than the last session, say so
 and re-run with `--refresh` after 18:00 IST. Do not open the JSON or docs unless the user

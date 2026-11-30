@@ -386,7 +386,7 @@ def render_markdown(r: dict) -> str:
 
 def setups_command(top: int, value_top: int, refresh: bool, as_json: bool, markdown: bool, no_news: bool,
                    with_core: bool = False, mode: str = "balanced", micro: bool = True,
-                   multibagger: bool = False, brief: bool = False) -> int:
+                   multibagger: bool = False, brief: bool = False, strict: bool = False) -> int:
     def progress(done, total):
         if not (as_json or markdown):
             console.print(f"[dim]Downloading daily bars {done}/{total}...[/dim]")
@@ -398,6 +398,9 @@ def setups_command(top: int, value_top: int, refresh: bool, as_json: bool, markd
         json.dump(r, fh, indent=1, default=float)
     with open(stem + ".md", "w", encoding="utf-8") as fh:
         fh.write(md_text)
+    if strict:                       # display only: the saved list and the calls log keep every idea
+        r = strict_view(r)
+        md_text = render_markdown(r)
     if as_json:
         print(json.dumps(r, indent=1, default=float))
     elif brief:
@@ -408,6 +411,38 @@ def setups_command(top: int, value_top: int, refresh: bool, as_json: bool, markd
         console.print(Markdown(md_text))
         console.print(f"[dim]Saved: {stem}.md[/dim]")
     return 0
+
+
+STRICT_GRADES = ("BEST", "BETTER", "GOOD")
+
+
+def strict_view(r: dict) -> dict:
+    """Only BEST / BETTER / GOOD swing ideas and GOOD (or better) value picks; OK and AVOID are hidden.
+    Every idea is still logged and scored by `calls review`, so the hidden ones can be compared later."""
+    import copy
+
+    r = copy.deepcopy(r)
+    sw = r["swing"]
+    keep = [i for i in sw["ideas"] if (i.get("tier") or i["grade"]) in STRICT_GRADES]
+    hidden = len(sw["ideas"]) - len(keep)
+    for n, i in enumerate(keep, 1):
+        i["rank"] = n
+    sw["ideas"] = keep
+    if hidden:
+        sw["notes"] = list(sw.get("notes") or []) + [
+            f"Strict mode: {hidden} OK / AVOID swing idea(s) hidden." + ("" if keep else " No BEST or GOOD swing trade today: no trade.")]
+    val = r.get("value") or {}
+    if val.get("picks") is not None:
+        vk = [v for v in val["picks"] if v["verdict"].split(":")[0].split(" [")[0].strip() in STRICT_GRADES]
+        vh = len(val["picks"]) - len(vk)
+        for n, v in enumerate(vk, 1):
+            v["rank"] = n
+        val["picks"] = vk
+        if not vk:
+            val["note"] = f"Strict mode: no GOOD value buy today ({vh} OK / AVOID hidden): no trade."
+        elif vh:
+            sw["notes"] = list(sw.get("notes") or []) + [f"Strict mode: {vh} OK / AVOID value pick(s) hidden."]
+    return r
 
 
 def latest() -> dict:

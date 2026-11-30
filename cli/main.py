@@ -266,6 +266,7 @@ def setups(
                                help="Include micro caps trading Rs 25 crore+ a day (cautioned)"),
     multibagger: bool = typer.Option(False, "--multibagger/--no-multibagger",
                                      help="Also update and show the 3-5 year multibagger list (see `multibagger`)"),
+    strict: bool = typer.Option(False, "--strict", help="Show only BEST / BETTER / GOOD swing and GOOD value (all are still logged)"),
 ):
     """Top 5 swing setups (short term) and top 3 value buys (medium/long term).
 
@@ -277,7 +278,7 @@ def setups(
 
     try:
         code = setups_command(top, value, refresh, as_json, markdown, no_news, with_core, mode.lower(), micro,
-                              multibagger, brief)
+                              multibagger, brief, strict)
     except (RuntimeError, ValueError) as exc:
         console.print(f"[red]{escape(str(exc))}[/red]")
         raise typer.Exit(code=1) from None
