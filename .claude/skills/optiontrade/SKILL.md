@@ -46,6 +46,8 @@ tradingagents options now
 - "call trades", "paper", "how is the call test doing": `tradingagents options paper`; print the table
   and its verdict lines. The call candidate is a silent paper test: never present its trades as trades
   to take, and never alert them, until `options paper` says it PASSES (20+ closed trades).
+- "order flow", "OI data", "how much data collected": `tradingagents options flow` (collection only; no
+  signals from it until it has been backtested, ~3-6 months of data).
 - Calls, Bank Nifty, option selling, same-day-expiry contracts after 12:00, overnight holds: not
   offered (tested and failed, or against the user's fixed rules; docs/OPTIONS.md). Say so in one line.
 

@@ -151,13 +151,16 @@ def simulate_day(d: date) -> pd.DataFrame:
     return tr.loc[keep]
 
 
-def settle(today: date | None = None) -> int:
-    """Score every closed session from START that has not been scored yet. Returns trades added."""
+def settle(today: date | None = None, send: bool = False) -> int:
+    """Score every closed session from START that has not been scored yet. Returns trades added.
+    send=True (the watcher after the close): Telegram the day's paper result and, at 20 / 30 / ... closed
+    trades, the verdict."""
     today = today or date.today()
     now = datetime.now()
     db = load()
     done_days = set(db.get("_settled", []))
     n = 0
+    new_days: dict[str, list] = {}
     d = START
     while d <= today:
         if d.weekday() < 5 and str(d) not in done_days and not (d == today and now.time() < time(15, 31)):
@@ -170,16 +173,64 @@ def settle(today: date | None = None) -> int:
                 rec = db.setdefault(k, {"id": k, "date": str(d), "symbol": r["symbol"]})
                 rec.update({"contract": f"{r['symbol']} {r['strike']:,.0f} {SIDE}", "expiry": str(r["expiry"]),
                             "entry": round(float(r["prem_in"]), 2), "exit": round(float(r["prem_out"]), 2),
+                            "sl": round(max(float(r["prem_in"]) - STOP_PTS[r["symbol"]], 0.05), 2),
+                            "target": round(float(r["prem_in"]) + 2 * STOP_PTS[r["symbol"]], 2),
+                            "time": f"{sig:%H:%M}",
                             "how": r["reason"], "ret%": round(100 * float(r["ret"]), 1), "win": bool(r["win"]),
                             "closed": True})
                 n += 1
+                new_days.setdefault(str(d), []).append(k)
             if len(bars(INDICES["NIFTY"]["key"], d, d)):     # a trading day with data: never score it twice
                 done_days.add(str(d))
+                new_days.setdefault(str(d), [])
         d += timedelta(days=1)
     db["_settled"] = sorted(done_days)
     save(db)
-    _milestone(db)
+    if send:
+        for ds in sorted(new_days):
+            if (today - date.fromisoformat(ds)).days <= 3:      # no flood of old days after a long PC-off spell
+                try:
+                    _daily_update(db, ds, new_days[ds])
+                except Exception as exc:
+                    import logging
+                    logging.getLogger(__name__).warning("paper daily update failed: %s", exc)
+        _milestone(db)
     return n
+
+
+def daily_text(db: dict, ds: str, keys: list) -> str:
+    """The day's paper call result in plain words, with the running total."""
+    d = date.fromisoformat(ds)
+    lines = [f"CALL PAPER TEST, {d:%a %d %b} (practice only: this setup has not passed yet, do not trade it)"]
+    if not keys:
+        lines.append("No call setup today.")
+    for k in keys:
+        r = db[k]
+        lines.append(f"{r['contract']} (expiry {date.fromisoformat(r['expiry']):%d %b}), bought at {r.get('time', '')}: "
+                     f"entry {r['entry']:.2f} | stoploss {r['sl']:.2f} | target {r['target']:.2f}+ (half), rest trailed")
+        lines.append(f"Result: exit avg {r['exit']:.2f} ({r['how']}) = {r['ret%']:+.1f}% after costs")
+        if r.get("live_ask"):
+            lines.append(f"Real NSE price at the trigger: {r['live_ask']:.2f} (model {r['model_entry']:.2f})")
+    closed = [r for x, r in db.items() if not x.startswith("_") and r.get("closed")]
+    if closed:
+        wins = [r["ret%"] for r in closed if r["win"]]
+        losses = [r["ret%"] for r in closed if not r["win"]]
+        pf = (sum(wins) / -sum(losses)) if losses and sum(losses) < 0 else float("inf")
+        lines.append(f"So far: {len(closed)} paper trades, {len(wins)} won, profit factor "
+                     f"{'n/a (no loss yet)' if pf == float('inf') else f'{pf:.2f}'}. Verdict at {MIN_FOR_REVIEW} trades.")
+    return "\n".join(lines)
+
+
+def _daily_update(db: dict, ds: str, keys: list) -> None:
+    sent = set(db.get("_daily_sent", []))
+    if ds in sent:
+        return
+    from tradingagents.options.notify import send as notify
+    title = "trade" if keys else "no setup"
+    notify(f"[Option] Call paper test {date.fromisoformat(ds):%d %b}: {title}", daily_text(db, ds, keys))
+    sent.add(ds)
+    db["_daily_sent"] = sorted(sent)[-60:]
+    save(db)
 
 
 def _milestone(db: dict, send: bool = True) -> str | None:

@@ -82,8 +82,20 @@ stop, half at +2x, rest trailed on the 20 EMA) made 1.98 / 1.44 but 0.91 on 2025
 so it is **not alerted**. `tradingagents/options/paper.py` tracks it silently: the watcher records the live
 NSE ask when its trigger breaks (vs the model price), and after the close each day is scored exactly as in
 the backtest (`~/.tradingagents/options/paper_calls.json`). `tradingagents options paper` shows the trades
-and the verdict; at 20 closed trades (then every 10 more) the verdict is also sent on Telegram / Gmail. After 20 closed trades it may go live only if the paper profit factor is >= 1.3 and live
+and the verdict. After every session the day's paper result (or "no call setup today") is sent on Telegram / Gmail, clearly marked practice-only; at 20 closed trades (then every 10 more) the verdict too. After 20 closed trades it may go live only if the paper profit factor is >= 1.3 and live
 entry prices average no more than 3% above the model; otherwise calls stay off.
+
+## Order-flow / OI data collection (no signals yet)
+
+More daily trades were checked (Nov 30): looser versions of the put rule and the call candidate together
+cover only 52% of days, and the extra trades on days the live rule does not fire lost in 2025-26 (profit
+factor 0.55-0.82). So no daily "filler" trade. Order-flow / OI ideas need intraday option-chain history,
+which is not available free, so `tradingagents/options/flow.py` collects it: the watcher starts a thread
+that saves the Nifty option chain every minute (+-15 strikes, nearest expiry, plus the next on expiry day:
+OI, change in OI, volume, IV, LTP, best bid / ask and sizes, total buy / sell quantity) to
+`~/.tradingagents/options/flow/` (parquet after the close, ~0.3 MB a day). Cost: one ~330 KB request a
+minute, on its own NSE session so it never delays an alert. `tradingagents options flow` shows the status.
+After 3-6 months: backtest OI / PCR / order-book-imbalance setups on it, under the same rules as the puts.
 
 ## What was tested and rejected (profit factor 2022-24 / 2025-26)
 

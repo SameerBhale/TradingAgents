@@ -137,6 +137,14 @@ def paper():
     print(pp.review())
 
 
+@app.command("flow")
+def flow():
+    """Order-flow / OI data collection status (collected each minute by the watcher; no signals yet)."""
+    from tradingagents.options import flow as fl
+
+    print(fl.status())
+
+
 @app.command("feedback")
 def feedback(
     trade: str = typer.Argument(..., help="Trade id from `options review` (or a unique part of it)"),

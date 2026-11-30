@@ -605,11 +605,21 @@ def watch(every_sec: int = 15, send: bool = True) -> None:
                 logger.warning("journal settle failed: %s", exc)
             try:
                 from tradingagents.options import paper
-                paper.settle()
+                paper.settle(send=True)
             except Exception as exc:
                 logger.warning("paper settle failed: %s", exc)
+            try:
+                from tradingagents.options import flow
+                flow.compact()
+            except Exception as exc:
+                logger.warning("flow compact failed: %s", exc)
             return
         if now.time() >= OPEN:
+            try:                              # OI / order-flow data collection, own thread (no signals)
+                from tradingagents.options import flow
+                flow.start()
+            except Exception as exc:
+                logger.warning("flow collector failed to start: %s", exc)
             try:
                 for m in cycle(send):
                     print(m.splitlines()[0], flush=True)
