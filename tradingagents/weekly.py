@@ -107,11 +107,12 @@ def options_text(today: date | None = None) -> str:
                      f"{journal.MIN_FOR_REVIEW}).")
     lines.append("")
     pdb = paper.load()
-    prow = [r for k, r in pdb.items() if not k.startswith("_") and r.get("closed")]
-    pweek = [r for r in prow if mon <= date.fromisoformat(r["date"]) <= fri]
-    lines.append(f"**Call paper test** (practice only): {len(pweek)} this week "
-                 f"({', '.join(f'{r['ret%']:+.1f}%' for r in pweek) or 'none'}); "
-                 f"{len(prow)} of {paper.MIN_FOR_REVIEW} trades so far.")
+    lines.append("**Call paper test** (practice only):")
+    for c, spec in paper.CANDIDATES.items():
+        prow = [r for r in paper._rows(pdb, c) if r.get("closed")]
+        pweek = [r for r in prow if mon <= date.fromisoformat(r["date"]) <= fri]
+        res = ", ".join(f"{r['ret%']:+.1f}%" for r in pweek) or "none"
+        lines.append(f"{c}. {spec['name']}: {len(pweek)} this week ({res}); {len(prow)} of {paper.MIN_FOR_REVIEW} so far.")
     lines.append("")
     lines.append(f"**Data:** {flow.status()}")
     return "\n".join(lines)

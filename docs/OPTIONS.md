@@ -82,16 +82,27 @@ the close by replaying the day through the same engine, and can carry the user's
 (`options feedback <id> "note" --took/--skipped`). `options review` shows each trade and the live win
 rate / profit factor next to the backtest. No rule change before 20 closed trades.
 
-## Paper test: the call candidate (silent, from 1 Dec 2026)
+## Paper test: the call candidates (silent, from 1 Dec 2026)
 
-The best call found (9 EMA crosses above the 20 EMA on a green 5-min candle, next candle breaks its high,
-CALL 1 strike OTM, fill 10:00-13:00, VIX above its open, first crossover of the day, 20 / 60 premium-point
-stop, half at +2x, rest trailed on the 20 EMA) made 1.98 / 1.44 but 0.91 on 2025-26 with premiums 5% worse,
-so it is **not alerted**. `tradingagents/options/paper.py` tracks it silently: the watcher records the live
-NSE ask when its trigger breaks (vs the model price), and after the close each day is scored exactly as in
-the backtest (`~/.tradingagents/options/paper_calls.json`). `tradingagents options paper` shows the trades
-and the verdict. After every session the day's paper result (or "no call setup today") is sent on Telegram / Gmail, clearly marked practice-only; at 20 closed trades (then every 10 more) the verdict too. After 20 closed trades it may go live only if the paper profit factor is >= 1.3 and live
-entry prices average no more than 3% above the model; otherwise calls stay off.
+Two calls are tracked by `tradingagents/options/paper.py`, each judged on its own; neither is alerted:
+
+| | Candidate | Backtest PF (2022-24 / 2025-26) | Premiums 5% worse | Trades | Win % |
+|---|---|---|---|---|---|
+| A | 9 EMA crosses above the 20 EMA on a green 5-min candle, next candle breaks its high; CALL 1 strike OTM; fill 10:00-13:00; VIX above its open; contract within 7 days | 1.98 / 1.44 | 1.25 / **0.91** | 146 | 38% |
+| B | The same signal on **expiry day**, the contract expiring today, fill 09:30-12:00 (noon rule), no VIX filter | 1.40 / 1.26 | 1.24 / 1.10 | 72 | 23-29% |
+
+Why B: calls lose because IV usually falls when the index rises; on expiry day an option has almost no vega,
+so the move is nearly all that counts. B is the one call that passed the stress test, but it came after ~300
+call variants, wins only about a quarter of its trades (long losing runs), and expiry-morning OTM premiums
+are where the pricing model is least certain, so it is paper-tested before any money. Rejected in the same
+test: calls only when VIX is below its 20-day median (2025-26 PF 0.23-1.11), and the ATM / ITM versions of B.
+
+The watcher records the live NSE ask when a candidate's trigger breaks (Nifty; BSE blocks Sensex quotes),
+next to the model price; after the close each day is scored exactly as in the backtest
+(`~/.tradingagents/options/paper_calls.json`). After every session the day's result per candidate (or "no
+setup today") goes to Telegram / Gmail, marked practice-only; at 20 closed trades of a candidate (then every
+10 more) its verdict too. `tradingagents options paper` shows both. A candidate may go live only if its
+paper profit factor is >= 1.3 and live entry prices average no more than 3% above the model.
 
 ## Order-flow / OI data collection (no signals yet)
 

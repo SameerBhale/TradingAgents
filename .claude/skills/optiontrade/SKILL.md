@@ -44,7 +44,7 @@ tradingagents options now
   whether or not the user took the trade (scripts/register_option_alerts.ps1). Check with
   `tradingagents options alert-test`; chat id via `tradingagents options telegram-chatid`.
 - "call trades", "paper", "how is the call test doing": `tradingagents options paper`; print the table
-  and its verdict lines. The call candidate is a silent paper test: never present its trades as trades
+  and its verdict lines. The two call candidates (A: 9/20 cross; B: expiry-day 9/20 cross) are a silent paper test: never present its trades as trades
   to take, and never alert them, until `options paper` says it PASSES (20+ closed trades).
 - "order flow", "OI data", "how much data collected": `tradingagents options flow` (collection only; no
   signals from it until it has been backtested, ~3-6 months of data).
