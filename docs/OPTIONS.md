@@ -70,9 +70,11 @@ windowless via `scripts/run_headless.py` (logs in ~/.tradingagents/options/) and
 fell 3%+, Rs 252 in months it rose 3%+ (monthly correlation -0.25), but Rs ~0 in the worst month (Mar 2026,
 -11%: the setup rarely fired). A diversifier, not insurance: one lot is far too small to offset a swing book.
 
-**Weekly summary**: `tradingagents weekly` (task TA-Weekly, Saturdays 10:00, scripts/register_weekly.ps1)
-sends two messages: swing & value calls (closed this week, open positions, record) and options (the week's
-put trades and live record, the call paper test, the data collected).
+**Weekly summary**: `tradingagents weekly` (task TA-Weekly, Saturdays 10:00, scripts/register_weekly.ps1); see tradingagents/weekly.py:
+three messages: (1) trade plan for next week: swing BEST / BETTER / GOOD and value GOOD / OK that can still
+be entered (from a fresh Friday-close list, or earlier calls within 3% of the entry), each with entry, stop and
+target, and the next core review; (2) results: top 3 winners / losers per swing, value, core, and the record;
+(3) options: the week's put trades and live record, the call paper test, the data collected.
 
 ## Trade record (to improve the rule)
 

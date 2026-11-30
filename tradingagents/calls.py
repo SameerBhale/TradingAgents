@@ -53,7 +53,8 @@ def record(setups: dict, path: str | None = None) -> int:
     new = []
     for i in setups["swing"]["ideas"]:
         new.append({"as_of": as_of, "kind": "swing", "symbol": i["symbol"], "strategy": i["strategy"],
-                    "grade": i["grade"], "cap": i["cap"], "entry_type": i["entry_type"], "entry": i["entry"],
+                    "grade": i["grade"], "tier": i.get("tier") or i["grade"], "cap": i["cap"],
+                    "entry_type": i["entry_type"], "entry": i["entry"],
                     "stop": i["stop"], "target": i["target"], "hold_sessions": i["hold_sessions"],
                     "verdict": i["verdict"], "exit": "half_ema20", "money_flow": i.get("money_flow"), "ref_close": i.get("close")})
     for v in setups.get("value", {}).get("picks", []):

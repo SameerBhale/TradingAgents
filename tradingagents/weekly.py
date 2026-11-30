@@ -1,19 +1,29 @@
-"""Saturday summary on Telegram / Gmail: every system in two short messages.
+"""Saturday summary on Telegram / Gmail, in three short messages:
 
-  1. Swing and value: calls closed this week (stop / target, % and days), positions still open (now %,
-     half sold or not), and the running record by kind.
-  2. Options: the week's put trades and the live record, the call paper test, and the order-flow data
-     collected.
+  1. Trade plan for next week: only what can still be entered. Swing = BEST / BETTER / GOOD from the latest
+     list plus earlier calls still within 3% of their entry (above the stop, below the target); value =
+     GOOD / OK in or near the buy zone; core = the next month-end review. Each line has entry, stop, target.
+  2. Results: per swing / value / core, the top 3 winners and top 3 losers of the last ~2 months, and the record.
+  3. Options: the week's put trades and live record, the call paper test, the data collected.
 
-Numbers come from the same code as `calls review`, `options review`, `options paper` and `options flow`;
-nothing is recomputed differently here. `tradingagents weekly --dry-run` prints instead of sending.
+Numbers come from the same code as `setups`, `calls review`, `options review` and `options paper`.
+`tradingagents weekly --dry-run` prints instead of sending.
 """
 
 from __future__ import annotations
 
+import glob
+import json
+import os
 from datetime import date, timedelta
 
 import pandas as pd
+
+NEAR_PCT = 3.0          # within 3% of the called entry: still enterable at about the called price
+SWING_GRADES = ("BEST", "BETTER", "GOOD")
+VALUE_GRADES = ("BEST", "BETTER", "GOOD", "OK")
+LOOKBACK_DAYS = 45      # results and still-open calls from the last ~2 months
+MAX_SWING, MAX_VALUE = 5, 3
 
 
 def _week(today: date) -> tuple[date, date]:
@@ -21,64 +31,177 @@ def _week(today: date) -> tuple[date, date]:
     return start, start + timedelta(days=4)
 
 
-def _exit_date(row: dict, bars: pd.DataFrame | None) -> date | None:
-    if bars is None or not row.get("days"):
+def grade_of(r: dict) -> str:
+    """BEST / BETTER / GOOD / OK / AVOID for a logged call (older rows: the verdict's first word)."""
+    if r.get("tier"):
+        return r["tier"]
+    head = (r.get("verdict") or "").split(":")[0].split(",")[0].split(" ")[0].strip().upper()
+    if head in ("BEST", "BETTER", "GOOD", "OK", "AVOID"):
+        return head
+    return {"PAPER": "OK", "CAUTION": "OK", "VALUE": "GOOD", "BUY": "CORE"}.get(head, r.get("grade", ""))
+
+
+def _fresh_list(today: date) -> dict | None:
+    """The newest saved list; if it is older than the last trading session, build and save a fresh one first
+    (the same scan as /trade-setups, logged the same way), so the plan uses Friday's close."""
+    from tradingagents.dataflows import india
+
+    lst = _latest_list()
+    last = india.previous_trading_day(today) if not india.is_trading_day(today) else today
+    if lst is not None and date.fromisoformat(lst["as_of"]) >= last:
+        return lst
+    try:
+        import contextlib
+        import io
+
+        from cli.setups import setups_command
+        with contextlib.redirect_stdout(io.StringIO()):           # the list goes to the saved files, not stdout
+            setups_command(5, 3, False, False, True, False)      # top 5 swing, 3 value; saves the .json / .md
+    except Exception as exc:                                   # fall back to the saved list
+        import logging
+        logging.getLogger(__name__).warning("weekly: fresh scan failed: %s", exc)
+    return _latest_list()
+
+
+def _latest_list() -> dict | None:
+    """The newest saved /trade-setups list (scans/setups-<date>.json)."""
+    from tradingagents.default_config import DEFAULT_CONFIG
+    folder = os.path.join(os.path.dirname(DEFAULT_CONFIG["results_dir"]), "scans")
+    files = sorted(glob.glob(os.path.join(folder, "setups-*.json")))
+    if not files:
         return None
-    after = bars[bars.index > pd.Timestamp(row["as_of"])]
-    k = int(row["days"]) - 1
-    return after.index[k].date() if 0 <= k < len(after) else None
+    with open(files[-1], encoding="utf-8") as fh:
+        return json.load(fh)
 
 
-def swing_text(today: date | None = None) -> str:
+def _sym(s: str) -> str:
+    return s.removesuffix(".NS")
+
+
+def _reviewed(today: date):
     from tradingagents import calls as calls_mod
     from tradingagents.dataflows.vendors.yahoo.bulk import download_daily
 
-    today = today or date.today()
-    mon, fri = _week(today)
     rows = calls_mod._load()
     if not rows:
-        return "No swing or value calls logged yet."
+        return None, {}, []
     bars = download_daily(sorted({r["symbol"] for r in rows}), period="6mo")
     rep = calls_mod.review(bars)
-    out = rep["rows"]
-    closed_week, open_pos = [], []
-    for r in out:
-        st = r.get("status")
-        if st in ("stop", "target", "time"):
-            d = _exit_date(r, bars.get(r["symbol"]))
-            if d and mon <= d <= fri:
-                closed_week.append((r, d))
-        elif st == "open":
-            open_pos.append(r)
-    lines = [f"Week {mon:%d %b} - {fri:%d %b}"]
-    lines.append("")
-    lines.append(f"**Closed this week ({len(closed_week)})**")
-    if not closed_week:
-        lines.append("None.")
-    for r, d in sorted(closed_week, key=lambda x: x[1]):
-        what = "TARGET" if r["status"] == "target" else "STOP" if r["status"] == "stop" else "TIME"
-        lines.append(f"{r['symbol']} ({r['kind']}, called {pd.Timestamp(r['as_of']):%d %b}): {what} {d:%a}, "
-                     f"{r['ret_pct']:+.1f}% "
-                     f"in {r['days']} days")
-    lines.append("")
-    open_pos.sort(key=lambda r: r.get("ret_pct", 0), reverse=True)
-    lines.append(f"**Open positions ({len(open_pos)})** (if bought as called)")
-    for r in open_pos[:20]:
-        half = ", half sold" if r.get("half_sold") else ""
-        lines.append(f"{r['symbol']} ({r['kind']}, {pd.Timestamp(r['as_of']):%d %b}): {r.get('ret_pct', 0):+.1f}% "
-                     f"after {r.get('days', 0)} days, "
-                     f"stop {r['stop']}{half}")
-    if len(open_pos) > 20:
-        lines.append(f"... and {len(open_pos) - 20} more (`tradingagents calls review`).")
-    lines.append("")
+    since = pd.Timestamp(today - timedelta(days=LOOKBACK_DAYS))
+    recent = [r for r in rep["rows"] if pd.Timestamp(r["as_of"]) >= since]
+    return rep, bars, recent
+
+
+def _last(bars: dict, sym: str) -> float | None:
+    b = bars.get(sym)
+    return float(b["Close"].iloc[-1]) if b is not None and len(b) else None
+
+
+def _still_enterable(r: dict, now: float | None) -> bool:
+    """Open call whose price is still within NEAR_PCT of the entry, above the stop and below the target."""
+    if now is None or r.get("status") != "open" or r.get("half_sold"):
+        return False
+    if now <= r["stop"] or (r.get("target") and now >= r["target"]):
+        return False
+    return abs(now / r["entry"] - 1) * 100 <= NEAR_PCT
+
+
+def plan_text(today: date | None = None) -> str:
+    today = today or date.today()
+    nxt = today + timedelta(days=(7 - today.weekday()) % 7 or 7)
+    lst = _fresh_list(today)
+    rep, bars, recent = _reviewed(today)
+    last_bar = max((b.index[-1].date() for b in bars.values() if b is not None and len(b)), default=None)
+    # a swing buy-stop is only valid the session after its list: use new swing levels only from the last close
+    fresh_swing = lst is not None and last_bar is not None and date.fromisoformat(lst["as_of"]) >= last_bar
+    fresh_value = lst is not None and (today - date.fromisoformat(lst["as_of"])).days <= 7
+    out = [f"Trade plan for the week of {nxt:%d %b}. Only what can still be entered; you place every order."]
+
+    # ---- swing
+    swing, seen = [], set()
+    if fresh_swing:
+        for i in lst["swing"]["ideas"]:
+            g = i.get("tier") or i["grade"]
+            if g in SWING_GRADES and i["symbol"] not in seen:
+                seen.add(i["symbol"])
+                swing.append(f"{_sym(i['symbol'])} [{g}] buy above {i['entry']:,.2f} (max {i['max_entry']:,.2f}) | "
+                             f"stop {i['stop']:,.2f} | target {i['target']:,.2f} for half  (new, {lst['as_of']})")
+    for r in sorted(recent, key=lambda r: r["as_of"], reverse=True):
+        if r["kind"] != "swing" or r["symbol"] in seen or grade_of(r) not in SWING_GRADES:
+            continue
+        now = _last(bars, r["symbol"])
+        if _still_enterable(r, now):
+            seen.add(r["symbol"])
+            swing.append(f"{_sym(r['symbol'])} [{grade_of(r)}] now {now:,.2f}, near its entry {r['entry']:,.2f} | "
+                         f"stop {r['stop']:,.2f} | target {r['target']:,.2f} for half  (called {r['as_of']})")
+    out += ["", "**SWING** (BEST / BETTER / GOOD)"]
+    out += [f"{n}. {x}" for n, x in enumerate(swing[:MAX_SWING], 1)] or ["None qualifies: no swing trade."]
+
+    # ---- value
+    value, seen = [], set()
+    if fresh_value:
+        for v in (lst.get("value") or {}).get("picks", []):
+            g = v["verdict"].split(":")[0].split(" [")[0].strip()
+            now = _last(bars, v["symbol"])
+            in_zone = now is None or (v["stop"] < now <= v["max_entry"] * (1 + NEAR_PCT / 100))
+            if g in VALUE_GRADES and v["symbol"] not in seen and in_zone:
+                seen.add(v["symbol"])
+                value.append(f"{_sym(v['symbol'])} [{g}] buy at or below {v['max_entry']:,.2f} | stop {v['stop']:,.2f} | "
+                             f"target {v['target']:,.2f}  (new, {lst['as_of']})")
+    for r in sorted(recent, key=lambda r: r["as_of"], reverse=True):
+        if r["kind"] != "value" or r["symbol"] in seen or grade_of(r) not in VALUE_GRADES:
+            continue
+        now = _last(bars, r["symbol"])
+        if _still_enterable(r, now):
+            seen.add(r["symbol"])
+            value.append(f"{_sym(r['symbol'])} [{grade_of(r)}] now {now:,.2f}, buy at or below {r['entry']:,.2f} | "
+                         f"stop {r['stop']:,.2f} | target {r['target']:,.2f}  (called {r['as_of']})")
+    out += ["", "**VALUE** (GOOD / OK, 3-12 months)"]
+    out += [f"{n}. {x}" for n, x in enumerate(value[:MAX_VALUE], 1)] or ["None in the buy zone."]
+
+    # ---- core
+    core = (lst or {}).get("core") or {}
+    out += ["", "**CORE** (momentum, monthly)"]
+    if core.get("review_on"):
+        out.append(f"No mid-month buys. Next review {core['review_on']}: run `/trade-setup with core` after 16:30 "
+                   f"and buy / sell from that list.")
+    else:
+        out.append("No mid-month buys. On the last trading day of the month run `/trade-setup with core` after 16:30.")
+    out += ["", "How: swing = stop-limit buy before 09:15, then a GTT OCO (stop + target for half); "
+                "value = limit buy at or below the price, stop and target as a GTT OCO. Check the chart first. "
+                "Not investment advice."]
+    return "\n".join(out)
+
+
+def results_text(today: date | None = None) -> str:
+    today = today or date.today()
+    rep, bars, recent = _reviewed(today)
+    if rep is None:
+        return "No swing, value or core calls logged yet."
+    out = ["Calls of the last ~2 months (latest call per stock; % from the entry, open or closed)."]
+    for title, kind in (("SWING", "swing"), ("VALUE", "value"), ("CORE", "core")):
+        mine = {}
+        for r in recent:
+            if r["kind"] == kind and r.get("ret_pct") is not None and r.get("status") in ("open", "target", "stop", "time"):
+                if r["symbol"] not in mine or r["as_of"] > mine[r["symbol"]]["as_of"]:
+                    mine[r["symbol"]] = r
+        ranked = sorted(mine.values(), key=lambda r: r["ret_pct"], reverse=True)
+
+        def tag(r):
+            st = {"target": "target hit", "stop": "stopped", "time": "time exit"}.get(r["status"], "open")
+            g = grade_of(r)
+            return f"{_sym(r['symbol'])}{'' if kind == 'core' else f' [{g}]'} {r['ret_pct']:+.1f}% ({st})"
+
+        win = [tag(r) for r in ranked if r["ret_pct"] > 0][:3]
+        lose = [tag(r) for r in reversed(ranked) if r["ret_pct"] < 0][:3]
+        out += ["", f"**{title}**", "Winners: " + (", ".join(win) or "none"), "Losers: " + (", ".join(lose) or "none")]
     if rep.get("closed"):
-        kinds = ", ".join(f"{k} {v['n']} closed, {v['win_rate']:.0f}% won, avg {v['avg_ret_pct']:+.1f}%"
+        kinds = ", ".join(f"{k} {v['n']} closed {v['win_rate']:.0f}% won avg {v['avg_ret_pct']:+.1f}%"
                           for k, v in rep["by_kind"].items())
-        lines.append(f"**Record so far:** {rep['closed']} closed, {rep['win_rate']:.0f}% won, "
-                     f"avg {rep['avg_ret_pct']:+.1f}% per call ({kinds}).")
+        out += ["", f"Record: {rep['closed']} closed, {rep['win_rate']:.0f}% won, avg {rep['avg_ret_pct']:+.1f}% ({kinds})."]
         if rep["closed"] < 30:
-            lines.append("Still too few closed calls to judge a strategy (aim: 15-20 per strategy).")
-    return "\n".join(lines)
+            out.append("Still too few closed calls to judge a strategy.")
+    return "\n".join(out)
 
 
 def options_text(today: date | None = None) -> str:
@@ -122,12 +245,13 @@ def send(dry_run: bool = False, today: date | None = None) -> list[tuple[str, st
     today = today or date.today()
     mon, _ = _week(today)
     msgs = []
-    for title, fn in (("Swing & value", swing_text), ("Options", options_text)):
+    for title, fn in (("Trade plan for next week", plan_text), ("Results: swing, value & core", results_text),
+                      ("Options", options_text)):
         try:
             body = fn(today)
-        except Exception as exc:                    # one part failing must not block the other
+        except Exception as exc:                    # one part failing must not block the others
             body = f"Could not build this part: {type(exc).__name__}: {exc}"
-        msgs.append((f"[Weekly] {title}, week of {mon:%d %b}", body))
+        msgs.append((f"[Weekly] {title} ({mon:%d %b} week)", body))
     if not dry_run:
         from tradingagents.options.notify import send as notify
         for subject, body in msgs:
