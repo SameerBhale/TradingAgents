@@ -2,8 +2,9 @@
 
   1. Trade plan for next week: only what can still be entered. Swing = BEST / BETTER / GOOD from the latest
      list plus earlier calls still within 3% of their entry (above the stop, below the target); value =
-     GOOD / OK in or near the buy zone; core = the next month-end review. Each line has entry, stop, target.
-  2. Results: per swing / value / core, the top 3 winners and top 3 losers of the last ~2 months, and the record.
+     GOOD / OK in or near the buy zone. Each line has entry, stop, target. (No core: the user runs
+     `/trade-setup with core` or `-all` for it.)
+  2. Results: per swing / value, the top 3 winners and top 3 losers of the last ~2 months, and the record.
   3. Options: the week's put trades and live record, the call paper test, the data collected.
 
 Numbers come from the same code as `setups`, `calls review`, `options review` and `options paper`.
@@ -159,14 +160,6 @@ def plan_text(today: date | None = None) -> str:
     out += ["", "**VALUE** (GOOD / OK, 3-12 months)"]
     out += [f"{n}. {x}" for n, x in enumerate(value[:MAX_VALUE], 1)] or ["None in the buy zone."]
 
-    # ---- core
-    core = (lst or {}).get("core") or {}
-    out += ["", "**CORE** (momentum, monthly)"]
-    if core.get("review_on"):
-        out.append(f"No mid-month buys. Next review {core['review_on']}: run `/trade-setup with core` after 16:30 "
-                   f"and buy / sell from that list.")
-    else:
-        out.append("No mid-month buys. On the last trading day of the month run `/trade-setup with core` after 16:30.")
     out += ["", "How: swing = stop-limit buy before 09:15, then a GTT OCO (stop + target for half); "
                 "value = limit buy at or below the price, stop and target as a GTT OCO. Check the chart first. "
                 "Not investment advice."]
@@ -177,9 +170,9 @@ def results_text(today: date | None = None) -> str:
     today = today or date.today()
     rep, bars, recent = _reviewed(today)
     if rep is None:
-        return "No swing, value or core calls logged yet."
+        return "No swing or value calls logged yet."
     out = ["Calls of the last ~2 months (latest call per stock; % from the entry, open or closed)."]
-    for title, kind in (("SWING", "swing"), ("VALUE", "value"), ("CORE", "core")):
+    for title, kind in (("SWING", "swing"), ("VALUE", "value")):
         mine = {}
         for r in recent:
             if r["kind"] == kind and r.get("ret_pct") is not None and r.get("status") in ("open", "target", "stop", "time"):
@@ -190,16 +183,16 @@ def results_text(today: date | None = None) -> str:
         def tag(r):
             st = {"target": "target hit", "stop": "stopped", "time": "time exit"}.get(r["status"], "open")
             g = grade_of(r)
-            return f"{_sym(r['symbol'])}{'' if kind == 'core' else f' [{g}]'} {r['ret_pct']:+.1f}% ({st})"
+            return f"{_sym(r['symbol'])} [{g}] {r['ret_pct']:+.1f}% ({st})"
 
         win = [tag(r) for r in ranked if r["ret_pct"] > 0][:3]
         lose = [tag(r) for r in reversed(ranked) if r["ret_pct"] < 0][:3]
         out += ["", f"**{title}**", "Winners: " + (", ".join(win) or "none"), "Losers: " + (", ".join(lose) or "none")]
     if rep.get("closed"):
         kinds = ", ".join(f"{k} {v['n']} closed {v['win_rate']:.0f}% won avg {v['avg_ret_pct']:+.1f}%"
-                          for k, v in rep["by_kind"].items())
-        out += ["", f"Record: {rep['closed']} closed, {rep['win_rate']:.0f}% won, avg {rep['avg_ret_pct']:+.1f}% ({kinds})."]
-        if rep["closed"] < 30:
+                          for k, v in rep["by_kind"].items() if k in ("swing", "value"))
+        out += ["", f"Record: {kinds}."]
+        if sum(v["n"] for k, v in rep["by_kind"].items() if k in ("swing", "value")) < 30:
             out.append("Still too few closed calls to judge a strategy.")
     return "\n".join(out)
 
@@ -245,7 +238,7 @@ def send(dry_run: bool = False, today: date | None = None) -> list[tuple[str, st
     today = today or date.today()
     mon, _ = _week(today)
     msgs = []
-    for title, fn in (("Trade plan for next week", plan_text), ("Results: swing, value & core", results_text),
+    for title, fn in (("Trade plan for next week", plan_text), ("Results: swing & value", results_text),
                       ("Options", options_text)):
         try:
             body = fn(today)
