@@ -548,6 +548,11 @@ def cycle(send: bool = True) -> list[str]:
             if k != "armed":
                 _log_call(t, k)
             msgs.append(f"{subject}\n{body}")
+    try:                                   # silent paper test of the call candidate: records, never sends
+        from tradingagents.options import paper
+        paper.capture(d, now)
+    except Exception as exc:
+        logger.warning("paper capture failed: %s", exc)
     noon = _noon_update(d, now, st, send)
     if noon:
         msgs.append(noon)
@@ -598,6 +603,11 @@ def watch(every_sec: int = 15, send: bool = True) -> None:
                 journal.settle()
             except Exception as exc:
                 logger.warning("journal settle failed: %s", exc)
+            try:
+                from tradingagents.options import paper
+                paper.settle()
+            except Exception as exc:
+                logger.warning("paper settle failed: %s", exc)
             return
         if now.time() >= OPEN:
             try:

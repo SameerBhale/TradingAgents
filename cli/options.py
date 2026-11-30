@@ -129,6 +129,14 @@ def review():
     print(journal.review())
 
 
+@app.command("paper")
+def paper():
+    """Silent paper test of the CALL candidate (9/20 EMA cross): its trades, live entry prices, verdict."""
+    from tradingagents.options import paper as pp
+
+    print(pp.review())
+
+
 @app.command("feedback")
 def feedback(
     trade: str = typer.Argument(..., help="Trade id from `options review` (or a unique part of it)"),

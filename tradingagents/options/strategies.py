@@ -359,6 +359,44 @@ def orb_retest(df5: pd.DataFrame, symbol: str) -> list[Order]:
     return out
 
 
+# ---- Plain 9 / 20 EMA crossover with a confirmation candle (PAPER only: calls, see options/paper.py) ----------
+def ema_cross(df5: pd.DataFrame, symbol: str, slow: int = 20, confirm: bool = True) -> list[Order]:
+    """CE when, on a 5-min close, the 9 EMA crosses above the `slow` EMA on a green candle; with
+    confirm=True buy only on a break of that candle's high. Stop just under the slow EMA; no fixed target
+    (the simulation books half at +2x the premium stop and trails the rest on the slow EMA). PE mirrors.
+    Tested Nov 2026 for calls: 1.98 / 1.44 profit factor but 0.91 on 2025-26 with premiums 5% worse,
+    so it runs as a silent paper test, never as an alert."""
+    out: list[Order] = []
+    c, o = df5["close"], df5["open"]
+    e9 = c.ewm(span=9, adjust=False).mean()
+    es = c.ewm(span=slow, adjust=False).mean()
+    day = pd.Series(df5.index.date, index=df5.index)
+    same = day == day.shift(1)
+    up = (e9 > es) & (e9.shift(1) <= es.shift(1)) & same
+    dn = (e9 < es) & (e9.shift(1) >= es.shift(1)) & same
+    name = f"ema9_{slow}" + ("_confirm" if confirm else "")
+    for ts in df5.index[up | dn]:
+        bar_close = ts + pd.Timedelta(minutes=5)
+        if not (ENTRY_FROM <= bar_close.time() <= LAST_ENTRY):
+            continue
+        if up[ts] and c[ts] > o[ts]:
+            side, stop = "CE", min(float(es[ts]) * 0.9995, float(c[ts]) * (1 - MIN_RISK_PCT))
+        elif dn[ts] and c[ts] < o[ts]:
+            side, stop = "PE", max(float(es[ts]) * 1.0005, float(c[ts]) * (1 + MIN_RISK_PCT))
+        else:
+            continue
+        entry = (float(df5.loc[ts, "high"]) if side == "CE" else float(df5.loc[ts, "low"])) if confirm \
+            else float(c[ts])
+        if abs(entry - stop) / entry > MAX_RISK_PCT:
+            continue
+        out.append(Order(name, symbol, side, bar_close.to_pydatetime(), entry, stop, entry + 50 * (entry - stop),
+                         (bar_close + pd.Timedelta(minutes=5)).to_pydatetime(), _at(ts.date(), SQUARE_OFF),
+                         trail=f"ema{slow}",
+                         note=f"9 EMA crossed {'above' if side == 'CE' else 'below'} the {slow} EMA",
+                         extra={} if confirm else {"market": True}))
+    return out
+
+
 def _trailing(fn, name):
     """Same entries as `fn`, but no fixed target: ride until a 5-min close through the 21 EMA."""
     def wrapped(df5, symbol):
@@ -381,6 +419,7 @@ SETUPS = {
     "ema5_trail": _trailing(ema5, "ema5_trail"),
     "rsi_trend": rsi_trend, "rsi_trend_confirm": lambda df, s: rsi_trend(df, s, confirm=True),
     "orb_retest": orb_retest,
+    "ema9_20_confirm": ema_cross,
 }
 
 

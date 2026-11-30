@@ -43,6 +43,9 @@ tradingagents options now
 - Alerts: `tradingagents options watch` sends every event from 09:15 to 15:30 to Telegram (or Gmail),
   whether or not the user took the trade (scripts/register_option_alerts.ps1). Check with
   `tradingagents options alert-test`; chat id via `tradingagents options telegram-chatid`.
+- "call trades", "paper", "how is the call test doing": `tradingagents options paper`; print the table
+  and its verdict lines. The call candidate is a silent paper test: never present its trades as trades
+  to take, and never alert them, until `options paper` says it PASSES (20+ closed trades).
 - Calls, Bank Nifty, option selling, same-day-expiry contracts after 12:00, overnight holds: not
   offered (tested and failed, or against the user's fixed rules; docs/OPTIONS.md). Say so in one line.
 

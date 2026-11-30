@@ -74,6 +74,17 @@ the close by replaying the day through the same engine, and can carry the user's
 (`options feedback <id> "note" --took/--skipped`). `options review` shows each trade and the live win
 rate / profit factor next to the backtest. No rule change before 20 closed trades.
 
+## Paper test: the call candidate (silent, from 1 Dec 2026)
+
+The best call found (9 EMA crosses above the 20 EMA on a green 5-min candle, next candle breaks its high,
+CALL 1 strike OTM, fill 10:00-13:00, VIX above its open, first crossover of the day, 20 / 60 premium-point
+stop, half at +2x, rest trailed on the 20 EMA) made 1.98 / 1.44 but 0.91 on 2025-26 with premiums 5% worse,
+so it is **not alerted**. `tradingagents/options/paper.py` tracks it silently: the watcher records the live
+NSE ask when its trigger breaks (vs the model price), and after the close each day is scored exactly as in
+the backtest (`~/.tradingagents/options/paper_calls.json`). `tradingagents options paper` shows the trades
+and the verdict; at 20 closed trades (then every 10 more) the verdict is also sent on Telegram / Gmail. After 20 closed trades it may go live only if the paper profit factor is >= 1.3 and live
+entry prices average no more than 3% above the model; otherwise calls stay off.
+
 ## What was tested and rejected (profit factor 2022-24 / 2025-26)
 
 | Setup (as published or as the user wrote it) | Result | Why rejected |
@@ -88,6 +99,9 @@ rate / profit factor next to the backtest. No rule change before 20 closed trade
 | Any CALL version of the live rule | VIX up 1.53 / 0.37; VIX down 1.02 / 0.82 | Calls failed the unseen period: rallies come with falling IV |
 | Bank Nifty (monthly contracts only since Nov 2024) | 1.48 / 0.32 (12 trades) | Worked with weeklies, fails since they ended |
 | Bullish (calls), premium stops, 5 setups x ATM/OTM (Nov 30 re-test) | best: user's RSI trend + confirm, OTM, VIX up 1.46 / 1.28 | Fails the stress test: premiums 5% worse -> 0.81 / 0.70; ~30% winners, 10-12 loss streaks |
+| Calls, 3rd re-test (Nov 30): pure 9/20 and 9/21 EMA crossover (with/without confirm candle, daily-uptrend filter), 9/21+VWAP on gap-down / gap-up / uptrend days, oversold-RSI bounce; ATM/ITM/OTM, VIX up or not, 10-13 or 09:30-14:30 (~150 variants) | best: 9/20 cross + confirm, OTM, VIX up, 10-13: 1.98 / 1.44 | Fails the stress test: premiums 5% worse -> 1.25 / 0.91 |
+| Calls + volume confirmation: signal candle's traded value in the 10 largest Nifty stocks >= 1.2 / 1.5 / 2x its normal for that time of day (~110 variants) | develop up to 7.4, unseen 0.0-1.4 | Classic overfit: the more volume demanded, the better 2022-24 and the worse 2025-26. On the live put rule it halves trades with no consistent gain |
+| "Morning Tea" 9:15 first-candle (index proxy: break of the 09:15-09:20 candle, stop its other end, exit 09:45 / 10:30) | CE 0.49-0.71 / 0.42-0.91; PE 0.47-0.97 / 0.79-1.45 | No edge on the index after costs. The original is a 30-second stock-option scalp; that data isn't available here |
 | "90% win rate" scalps: whole trade out at +2 to +10 pts, stop 20-40 | win 55-86%, never 90%; every version loses in at least one period (e.g. +5/-20: 0.58 / 1.22) | Costs eat small targets; one loss wipes out 4-8 wins. 90% win rates exist only in option SELLING (excluded: rare, huge losses) |
 | 5-20 point stop on Sensex | lost in every test (5-30% winners) | Sensex premiums move ~3x Nifty's; scaled to 60 |
 | 2nd / 3rd signal on the same index | 0.66 / 1.39 | Choppy days |
