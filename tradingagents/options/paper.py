@@ -1,17 +1,15 @@
 """Silent PAPER test of the CALL candidates (no alerts, never shown as a trade to take).
 
-Calls did not pass the backtest as live rules (docs/OPTIONS.md). The two closest candidates are tracked here,
-day by day from 2026-12-01, each judged on its own:
+Calls did not pass the backtest as live rules (docs/OPTIONS.md). The closest candidate is tracked here, day by
+day from 2026-12-01 (CANDIDATES holds one entry; the code handles more if one is ever added):
 
   A  "9/20 cross": 9 EMA crosses above the 20 EMA on a green 5-min candle, the next candle breaks its high ->
      CALL 1 strike OTM; fill 10:00-13:00; India VIX above its 09:15 open; contract within 7 days (no
      expiring contract after 12:00). Backtest PF 1.98 / 1.44, but 0.91 on 2025-26 with premiums 5% worse.
-  B  "Expiry-day 9/20 cross": the same signal, but only the contract EXPIRING TODAY, filled 09:30-12:00 (the
-     user's noon rule), no VIX filter. On expiry day an option has almost no vega, so the falling IV that sinks
-     calls in rallies barely matters. Backtest PF 1.40 / 1.26, with premiums 5% worse 1.24 / 1.10 (72 trades,
-     ~25% winners: long losing runs). Found after ~300 call variants, so treated as a candidate, not a rule.
+     (An expiry-day OTM version passed the stress test but was dropped at the user's request: no expiry-day
+     out-of-the-money calls.)
 
-Both: the index's first crossover of the day only; stop 20 premium points Nifty / 60 Sensex or the index back
+The index's first crossover of the day only; stop 20 premium points Nifty / 60 Sensex or the index back
 under the 20 EMA; half at +2x the stop, rest trailed on the 20 EMA; out by 15:15.
 
   * during market hours (`capture`, called by the watcher): the live NSE ask when the trigger breaks, next to
@@ -51,10 +49,6 @@ CANDIDATES = {
           "rule": bt.Variant(strike="OTM1", expiry="noon", window=(time(10, 0), time(13, 0)), max_dte=7,
                              chop_max=1, max_trades=1, half_r=2, vix_up_today=True),
           "backtest": (1.98, 1.44), "stress": (1.25, 0.91)},
-    "B": {"name": "Expiry-day 9/20 cross (expiring contract, 09:30-12:00)",
-          "rule": bt.Variant(strike="OTM1", expiry="noon", window=(time(9, 30), time(12, 0)), max_dte=1.0,
-                             chop_max=1, max_trades=1, half_r=2, vix_up_today=False),
-          "backtest": (1.40, 1.26), "stress": (1.24, 1.10)},
 }
 MIN_FOR_REVIEW = 20
 PASS_PF = 1.3
