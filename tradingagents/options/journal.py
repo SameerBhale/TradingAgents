@@ -15,7 +15,6 @@ import json
 import os
 from datetime import date, datetime, time
 
-from tradingagents.options.data import INDICES
 
 BACKTEST = {"PUT": "win 41-53%, PF 2.60-4.81 (2022-24 / 2025-26)",          # docs/OPTIONS.md
             "ORB": "win ~41%, PF 1.51-1.92 by year 2022-26"}

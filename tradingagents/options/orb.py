@@ -18,7 +18,7 @@ test by day type, so the live record must confirm it.
 
 from __future__ import annotations
 
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time
 
 import pandas as pd
 
