@@ -62,7 +62,7 @@ def _swing(sym: str, ind: pd.DataFrame, market: pd.DataFrame, records: dict, mic
             continue
         target = s.target if s.target is not None else s.entry
         reward = (target - s.entry) / s.entry * 100
-        if not D.SWING_TARGET_BAND[0] - 0.05 <= reward <= D.SWING_TARGET_BAND[1] + 0.05:
+        if name not in S.STOP_BAND_EXEMPT and not D.SWING_TARGET_BAND[0] - 0.05 <= reward <= D.SWING_TARGET_BAND[1] + 0.05:
             continue
         mf = S.money_flow(name, row)
         rec = (micro_records if is_micro else records).get(name, {})
@@ -80,7 +80,7 @@ def _swing(sym: str, ind: pd.DataFrame, market: pd.DataFrame, records: dict, mic
         tier = D.tier_of(grade, confirmed)
         cand = {
             "verdict": tier, "setup": S.LABELS[name], "why": why, "confirmed": confirmed,
-            "entry": s.entry, "max_entry": round(s.entry * 1.03, 2) if s.entry_type == "stop" else round(s.entry * 1.01, 2),
+            "entry": s.entry, "entry_type": s.entry_type, "max_entry": D.max_entry_for(s),
             "stop": s.stop, "target": round(target, 2),
             "risk_pct": round((s.entry - s.stop) / s.entry * 100, 1), "reward_pct": round(reward, 1),
             "money_flow": mf, "record_12m": rec.get("12m", {}),
@@ -270,7 +270,9 @@ def render(r: dict) -> str:
         out.append(f"**{t}** ({x['sources']}): close {x['close']:,}, {x['from_high_pct']}% from 52w high, "
                    f"RS {x['rs_rank']}, 12m {x['ret_12m_pct']}%")
         if sw.get("setup"):
-            out.append(f"- Swing {sw['setup']} **{sw['verdict']}**: buy above {sw['entry']:,} (max {sw['max_entry']:,}), "
+            how = (f"limit buy at {sw['entry']:,}" if sw.get("entry_type") == "limit"
+                   else f"buy above {sw['entry']:,} (max {sw['max_entry']:,})")
+            out.append(f"- Swing {sw['setup']} **{sw['verdict']}**: {how}, "
                        f"stop {sw['stop']:,} -{sw['risk_pct']}%, target {sw['target']:,} +{sw['reward_pct']}% (half). {sw['why']}")
         else:
             rec = f" (signalled in the last 10 sessions: {', '.join(sw['recent_signals'])})" if sw.get("recent_signals") else ""

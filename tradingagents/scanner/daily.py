@@ -51,8 +51,12 @@ GRADE_MEANING = {
     "OK": "OK: one risk to respect; half size",
     "AVOID": "AVOID: this setup is losing money lately or the news is bad",
 }
-RECORDS_VERSION = "v8"  # bump when the strategies change, so their records are recomputed
+RECORDS_VERSION = "v11"  # bump when the strategies change, so their records are recomputed
 SWING_TARGET_BAND = (10.0, 20.0)
+# Demand-zone limit orders are listed after the top swing ideas, at most this many: their 12-month
+# record is the best of all setups, so ranked together they would fill the whole list, and they are
+# standing GTT limit orders (filled when price falls to the zone), not next-morning buy-stops.
+DZ_TOP = 2
 RECORDS_START = pd.Timestamp("2022-01-01")
 EXIT_SHORT = "half at target, rest on 20-EMA close"
 MONEY_TEXT = {
@@ -127,6 +131,20 @@ class Idea:
     deliv_pct: float | None = None
     dp_trend: float | None = None
     deals: list[dict] = field(default_factory=list)
+
+
+def max_entry_for(s) -> float:
+    """The most to pay: 3% over a buy-stop, 1% over the open, the limit itself for a limit buy."""
+    if s.entry_type == "limit":
+        return s.entry
+    return round(s.entry * 1.03, 2) if s.entry_type == "stop" else round(s.entry * 1.01, 2)
+
+
+def entry_cell(i: dict) -> str:
+    """The entry for a table: 'buy above (max)', or 'limit <= X' for a demand-zone limit buy."""
+    if i.get("entry_type") == "limit":
+        return f"limit {i['entry']:,.2f}"
+    return f"{i['entry']:,.2f} ({i['max_entry']:,.2f})"
 
 
 def hold_text(strategy: str, rec: dict) -> str:
@@ -265,7 +283,9 @@ MICRO_MIN_YEAR, MICRO_MIN_SIX = 15, 8
 # that lost money there is AVOID on a micro cap, whatever its recent record says.
 # (trades, R per trade after costs)
 MICRO_RESEARCH = {"breakout": (49, -0.10), "vcp": (171, -0.11), "flag": (671, -0.25), "ep": (169, -0.15),
-                  "crossback": (530, -0.11), "retest": (228, -0.22), "ct": (64, -0.39), "bbb": (161, -0.09)}
+                  "crossback": (530, -0.11), "retest": (228, -0.22), "ct": (64, -0.39), "bbb": (161, -0.09),
+                  # demand: today's micro caps (survivors, so flattered), Rs 25 cr+ on the signal day
+                  "demand": (318, 0.23)}
 
 
 def micro_research_avoid(strategy: str) -> str | None:
@@ -326,6 +346,12 @@ def _debate(idea: Idea, row: pd.Series, market_row: pd.Series, rec: dict, mrec: 
         bull.append(f"Buy before breakout: a pocket pivot ({row['Volume'] / row['down_v10']:.1f}x the biggest down-day "
                     f"volume of 10 sessions) inside a 4+ week base, {(1 - row['Close'] / row['bbb_pivot']) * 100:.1f}% "
                     f"under the pivot {row['bbb_pivot']:,.2f}.")
+    elif idea.strategy == "demand":
+        bull.append(f"Demand zone {row['dz_dist']:,.2f}-{row['dz_prox']:,.2f}: buyers left it on a big volume candle "
+                    f"{row['dz_age']:.0f} sessions ago and price ran to {row['dz_peak']:,.2f} (the supply above). "
+                    "First pullback into it: a limit buy at the top of the zone, stop just under it.")
+        bear.append("A limit order: it fills only if price falls to the zone, and a stock that falls hard can "
+                    "slice through it.")
     elif idea.strategy in ("retest", "ct"):
         bull.append(f"Breakout + retest of the {S.RETEST_KINDS.get(int(row['rt_kind']), 'level')} at "
                     f"{row['rt_level']:,.2f}: broke it {row['rt_age']:.0f} sessions ago, "
@@ -558,8 +584,9 @@ def run_daily(capital: float = 500_000.0, risk_pct: float = 1.0, top: int = 10,
             target = s.target if s.target is not None else s.entry
             reward = target - s.entry
             rr = reward / (s.entry - s.stop) if reward > 0 else 0.0
-            if not SWING_TARGET_BAND[0] - 0.05 <= reward / s.entry * 100 <= SWING_TARGET_BAND[1] + 0.05:
-                continue  # outside the 10-20% target band
+            if (name not in S.STOP_BAND_EXEMPT
+                    and not SWING_TARGET_BAND[0] - 0.05 <= reward / s.entry * 100 <= SWING_TARGET_BAND[1] + 0.05):
+                continue  # outside the 10-20% target band (demand: its own tested zone stop and 2R)
             qty = _size(capital, risk_pct, s.entry, s.stop, factor)
             sec = universe[sym]
             is_etf = sym in md.etfs
@@ -569,7 +596,7 @@ def run_daily(capital: float = 500_000.0, risk_pct: float = 1.0, top: int = 10,
                 industry="ETF" if is_etf else india.industry(sym), strategy=name,
                 strategy_label=S.LABELS[name],
                 close=round(float(row["Close"]), 2), entry_type=s.entry_type, entry=s.entry,
-                max_entry=round(s.entry * 1.03, 2) if s.entry_type == "stop" else round(s.entry * 1.01, 2),
+                max_entry=max_entry_for(s),
                 stop=s.stop, target=round(target, 2), exit_rule=s.exit_rule,
                 risk_pct=round(s.risk_pct, 2), reward_pct=round(reward / s.entry * 100, 2), rr=round(rr, 2),
                 hold_sessions=horizon(name), exit_by=EXIT_SHORT,
@@ -578,7 +605,8 @@ def run_daily(capital: float = 500_000.0, risk_pct: float = 1.0, top: int = 10,
                 size_note="half size" if factor < 1 else "full size",
                 earnings_date=None, earnings_in_window=False,
                 hold=hold_text(name, records[name]), grade_meaning=GRADE_MEANING[grade],
-                money_flow=mf, money_text=MONEY_TEXT[mf],
+                money_flow=mf, money_text=("n/a (demand zone: tested without the delivery filter)"
+                                           if name == "demand" and mf == "exempt" else MONEY_TEXT[mf]),
                 deliv_pct=_num(row.get("deliv_pct")), dp_trend=_num(row.get("dp_trend")),
             )
             year = records[name].get("12m", {})
@@ -596,10 +624,12 @@ def run_daily(capital: float = 500_000.0, risk_pct: float = 1.0, top: int = 10,
 
     # One idea per stock: its best-graded strategy.
     best: dict[str, tuple[Idea, pd.Series]] = {}
+    best_dz: dict[str, tuple[Idea, pd.Series]] = {}
     for idea, row in sorted(raw_ideas, key=lambda x: x[0].score, reverse=True):
-        best.setdefault(idea.symbol, (idea, row))
+        (best_dz if idea.strategy == "demand" else best).setdefault(idea.symbol, (idea, row))
     ranked = sorted(best.values(), key=lambda x: x[0].score, reverse=True)
-    shortlist = ranked[: max(top * 2, top)]
+    dz_ranked = sorted(best_dz.values(), key=lambda x: x[0].score, reverse=True)
+    shortlist = ranked[: max(top * 2, top)] + dz_ranked[: DZ_TOP * 2]
 
     todays_deals = nse_delivery.deals() if with_news else {}
 
@@ -625,7 +655,9 @@ def run_daily(capital: float = 500_000.0, risk_pct: float = 1.0, top: int = 10,
     for idea, _ in shortlist:
         idea.score += tier_bonus.get(idea.tier, 0.0)
     shortlist.sort(key=lambda x: x[0].score, reverse=True)
-    ideas = [i for i, _ in shortlist[:top]]
+    ideas = [i for i, _ in shortlist if i.strategy != "demand"][:top]
+    taken = {i.symbol for i in ideas}
+    ideas += [i for i, _ in shortlist if i.strategy == "demand" and i.symbol not in taken][:DZ_TOP]
     for n, idea in enumerate(ideas, 1):
         idea.rank = n
 
@@ -651,7 +683,7 @@ def run_daily(capital: float = 500_000.0, risk_pct: float = 1.0, top: int = 10,
         "as_of": str(day.date()),
         "market": market_state,
         "ideas": [asdict(i) for i in ideas],
-        "candidates": len(best),
+        "candidates": len(best) + len(best_dz),
         "scanned": len(md.stocks),
         "etfs_scanned": len(md.etfs),
         "records": records,

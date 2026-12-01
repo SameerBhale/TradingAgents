@@ -125,7 +125,9 @@ def plan_text(today: date | None = None) -> str:
             g = i.get("tier") or i["grade"]
             if g in SWING_GRADES and i["symbol"] not in seen:
                 seen.add(i["symbol"])
-                swing.append(f"{_sym(i['symbol'])} [{g}] buy above {i['entry']:,.2f} (max {i['max_entry']:,.2f}) | "
+                how = (f"limit buy {i['entry']:,.2f}" if i.get("entry_type") == "limit"
+                       else f"buy above {i['entry']:,.2f} (max {i['max_entry']:,.2f})")
+                swing.append(f"{_sym(i['symbol'])} [{g}] {how} | "
                              f"stop {i['stop']:,.2f} | target {i['target']:,.2f} for half  (new, {lst['as_of']})")
     for r in sorted(recent, key=lambda r: r["as_of"], reverse=True):
         if r["kind"] != "swing" or r["symbol"] in seen or grade_of(r) not in SWING_GRADES:

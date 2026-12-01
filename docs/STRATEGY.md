@@ -63,6 +63,7 @@ entry (no fill, no trade):
 | Kell EMA crossback | Oliver Kell, US Investing Champion 2020 (+941%) | a stage-2 leader dips to its 20 EMA and closes back above the 10 EMA and the prior high |
 | Breakout + retest | supply-zone flip (Indian price-action practice, e.g. Apoorv Dubey); cup and handle (O'Neil); ascending triangle (Bulkowski) | a fresh breakout of a horizontal level (all-time high, 52-week high, flag and pole, ascending triangle, or cup-and-handle / base rim) after 20+ sessions under it, on 1.5x volume, a 4%+ move above it, a lighter-volume pullback that tests the level (within 3%) and holds it (no close 3%+ under), then a bounce over the prior day's high; stage-2 trend |
 | Buy before breakout | @VCPSwing ("Buy Before Breakout") on X; pocket pivots (Morales & Kacher) | a stage-2 leader (Trend Template, RS >= 70) in a base of 4+ weeks (the 60-session high set 20+ sessions ago), 0-8% under that pivot, prints a pocket pivot (an up day on volume above every down day's volume of the prior 10 sessions, closing above the 10-EMA), not 30%+ above the 50-EMA nor 6%+ under the 50-DMA; buy-stop above the day, stop under its low |
+| Demand zone (supply and demand) | Sam Seiden / Online Trading Academy | a rally, a base of 1-5 small-bodied candles, then an up candle with a body of 60%+ of its range, a range of 1.5 ATR+ and volume of 1.5x its 50-day average (rally-base-rally). Zone = top of the base's candle bodies down to the lowest low. Once price has run 6%+ (and 2 zone heights) away within 15 sessions, a LIMIT buy waits at the top of the zone for the FIRST pullback into it (a zone is used once); stop 0.5% under the zone and at least 2% under the entry; listed while the close is within 12% of the zone (a standing GTT limit order); only when the run-up high (the supply above) is 3R+ away, in a stage-2 trend (close > 200-DMA, 50 > 200, 200 rising). Own zone stop (2-8%, median 2.6%) and 2R target, exempt from the 5-10% / 10-20% bands; no delivery filter (tested without it) |
 | CT breakout + retest | counter-trendline break (Indian price-action practice) | the same retest after a close through a falling line from the year's highest swing high through the lower swing highs after it; a reversal, so it needs only the 50-DMA |
 
 **Verdict scale** (added 2026-11-06): GOOD is split by three checks that successful
@@ -191,6 +192,29 @@ R per trade after costs; in-sample 2017-22 vs out-of-sample 2023-26:
   -0.21R in 2023-26 (breakout -0.10R, VCP -0.11R, flag -0.25R, EP -0.15R, crossback
   -0.11R, retest -0.22R, CT -0.39R). The live micro record (today's liquid names only)
   was survivor-biased, so micro caps are AVOID on every swing setup until this changes.
+
+### Demand zone: the 10-year test (2026-12-01)
+
+Same 10-year cache, every liquid stock (price Rs 100+, Rs 10 cr+ a day), Nifty above its 50-DMA,
+0.30% costs, house exit (half at 2R, stop to cost, rest on a close below the 20-EMA).
+
+| Version | 2017-20 | 2021-22 | 2023-24 | 2025-26 | All |
+|---|---|---|---|---|---|
+| Limit at the zone, stage 2, rally-base-rally, supply 3R+ away, within 12% of the zone, stop 2%+ (**traded**) | +0.22R | +0.21R | +0.31R | +0.27R | **+0.27R (1,389 trades, 46% won)** |
+| Same, raw zone stop, no 12% limit | +0.23R | +0.18R | +0.34R | +0.30R | +0.28R (1,459) |
+| Same, only within 5% of the zone | +0.07R | +0.15R | +0.21R | +0.30R | +0.19R (1,042) |
+| Stage 2 only (any zone, no 3R check), limit at the zone | +0.10R | +0.11R | +0.35R | +0.11R | +0.22R (2,634) |
+| Stage 2 only, house 5-10% stop | +0.16R | +0.03R | +0.41R | -0.15R | +0.20R |
+| Traded rule, but half sold at 10%+ instead of 2R | +0.33R | +0.08R | +0.38R | -0.02R | +0.24R |
+| Stage 2 only, sell everything at the supply zone (the run-up high) | -0.16R | -0.10R | +0.27R | -0.32R | +0.03R |
+| Stage 2 only, wait for a confirmation candle after the touch, then buy-stop | +0.26R | -0.19R | +0.26R | -0.21R | +0.09R |
+| Stage 2 only, drop-base-rally zones | +0.09R | +0.14R | +0.24R | -0.09R | +0.15R |
+
+Lessons: keep a standing limit order at the zone (a fast fall into it pays better than a slow drift to it); buy the zone itself (waiting for confirmation gives away the edge), and do not sell the
+whole position at the supply above (it cuts the winners that pay for everything). Most trades are
+short (median 3-4 sessions) because the tight stop gets hit often (53% of trades): small losses,
+bigger wins. Liquid micro caps: 318 trades +0.23R, but that list is today's survivors, so micro caps
+keep the caution and half size. About 60 variants were compared, so expect less live.
 
 ## B2. Value buys (medium to long term)
 

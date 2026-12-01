@@ -131,6 +131,10 @@ def outcome(call: dict, bars: pd.DataFrame) -> dict:
         if first["High"] < call["entry"]:
             return {"status": "not triggered", **adj}
         entry = max(call["entry"], first["Open"])
+    elif call["entry_type"] == "limit":
+        if first["Low"] > call["entry"]:
+            return {"status": "not triggered", **adj}
+        entry = min(call["entry"], first["Open"])
     else:
         entry = first["Open"]
     stop, target = call["stop"], call.get("target")

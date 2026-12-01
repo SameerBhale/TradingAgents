@@ -435,3 +435,57 @@ def test_buy_before_breakout_on_a_pocket_pivot_in_a_base():
     s = S.setup_for("bbb", row)
     assert s.entry == pytest.approx(195.0 * 1.001, abs=0.01)
     assert s.entry * 0.90 - 0.01 <= s.stop <= s.entry * 0.95 + 0.01
+
+
+def _demand_frame():
+    """A steady uptrend, a 3-candle base, a big-volume leg-out, a run of 8%+, then a drift back."""
+    import numpy as np
+    rows, c = [], 100.0
+    for _ in range(350):
+        o = c
+        c = c * 1.002
+        rows.append((o, max(o, c) * 1.008, min(o, c) * 0.992, c, 1e6))
+    for _ in range(3):                                   # boring base candles
+        rows.append((c, c * 1.008, c * 0.992, c * 1.0005, 1e6))
+    o, c = c, c * 1.05                                    # leg-out on 3x volume
+    rows.append((o, c * 1.001, o * 0.999, c, 3e6))
+    for _ in range(6):                                    # the run away from the zone
+        o, c = c, c * 1.012
+        rows.append((o, c * 1.003, o * 0.997, c, 1e6))
+    for _ in range(4):                                    # drifting back, still above the zone
+        o, c = c, c * 0.99
+        rows.append((o, o * 1.002, c * 0.998, c, 1e6))
+    idx = pd.bdate_range("2024-01-01", periods=len(rows))
+    return pd.DataFrame(rows, index=idx, columns=["Open", "High", "Low", "Close", "Volume"]).astype(float)
+
+
+def test_demand_zone_signal_and_limit_fill():
+    import numpy as np
+    df = _demand_frame()
+    ind = S.indicators(df)
+    row = ind.iloc[-1]
+    assert row["dz_prox"] == row["dz_prox"]               # an active zone under price
+    assert row["dz_dist"] < row["dz_prox"] < row["Close"]
+    assert bool(S.signals("demand", ind, None).iloc[-1])
+    s = S.setup_for("demand", row)
+    assert s.entry_type == "limit" and s.entry == round(row["dz_prox"], 2)
+    assert s.risk_pct < 5                                 # the zone stop, not the 5-10% band
+    assert abs(s.target - (s.entry + 2 * (s.entry - s.stop))) < 0.05
+    # next bar trades down into the zone: filled at the limit (or the open if it gaps under it)
+    nxt = ind.iloc[[-1]].copy()
+    nxt.index = [ind.index[-1] + pd.offsets.BDay(1)]
+    nxt[["Open", "High", "Low", "Close"]] = [row["Close"], row["Close"], s.entry * 0.999, s.entry * 1.01]
+    both = pd.concat([ind, nxt])
+    arrays = tuple(both[k].to_numpy(dtype=float) for k in ("Open", "High", "Low", "Close", "ema20"))
+    o, h, low, c, ema = (a.copy() for a in arrays)
+    # extend so the trade closes: a rally through the 2R target, then a close under the 20-EMA
+    o = np.append(o, [s.entry * 1.01, s.target, s.target * 0.8]); h = np.append(h, [s.target * 1.01, s.target, s.target * 0.8])
+    low = np.append(low, [s.entry, s.target * 0.99, s.target * 0.79]); c = np.append(c, [s.target, s.target * 0.99, s.target * 0.8])
+    ema = np.append(ema, [s.entry, s.entry, s.target * 0.9])
+    idx = both.index.append(pd.bdate_range(both.index[-1] + pd.offsets.BDay(1), periods=3))
+    t = S.simulate(pd.DataFrame(index=idx), len(ind) - 1, s, (o, h, low, c, ema))
+    assert t is not None and t["entry"] == s.entry and t["outcome"].startswith("target")
+    # a bar that never comes down to the limit: no trade
+    h2, low2 = h.copy(), low.copy()
+    low2[len(ind)] = s.entry * 1.02
+    assert S.simulate(pd.DataFrame(index=idx), len(ind) - 1, s, (o, h2, low2, c, ema)) is None

@@ -45,6 +45,8 @@ def _rec(rec: dict) -> str:
 
 
 def _entry_text(i: dict) -> str:
+    if i["entry_type"] == "limit":
+        return f"Buy limit {i['entry']:,.2f} (only if it falls to it)"
     if i["entry_type"] == "stop":
         return f"Buy-stop {i['entry']:,.2f} (max {i['max_entry']:,.2f})"
     return f"Buy at open ~{i['entry']:,.2f} (max {i['max_entry']:,.2f})"

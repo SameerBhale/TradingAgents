@@ -39,6 +39,7 @@ from email.message import EmailMessage
 
 from tradingagents.dataflows import india
 from tradingagents.dataflows.vendors.nse_live import live_quotes
+from tradingagents.scanner.daily import entry_cell
 
 logger = logging.getLogger(__name__)
 
@@ -111,6 +112,13 @@ def check_alerts(setups: dict, quotes: dict[str, dict], positions: list[dict]) -
         if not q or i.get("grade") == "AVOID":
             continue
         tkr = i["symbol"].removesuffix(".NS")
+        if i.get("entry_type") == "limit":
+            if i["stop"] < q["price"] <= i["entry"]:
+                out.append({"key": f"trig:{tkr}", "title": f"BUY LIMIT FILLED {tkr} at {q['price']:,.2f}",
+                            "body": f"{i['strategy_label']} ({i['grade']}). Price came down into the demand zone "
+                                    f"(limit {i['entry']:,.2f}); stoploss {i['stop']:,.2f}, target {i['target']:,.2f}. "
+                                    f"{i['verdict']}"})
+            continue
         if i["entry"] <= q["price"] <= i["max_entry"]:
             out.append({"key": f"trig:{tkr}", "title": f"BUY TRIGGERED {tkr} at {q['price']:,.2f}",
                         "body": f"{i['strategy_label']} ({i['grade']}). Buy above {i['entry']:,.2f}, max "
@@ -241,6 +249,14 @@ def watch(interval_min: int = 5, once: bool = False, gaps: bool = False, dry_run
 def swing_status(i: dict, price: float, high: float | None = None) -> str:
     """Where a swing setup stands at ``price`` (``high``: today's high so far)."""
     high = price if high is None else high
+    if i.get("entry_type") == "limit":
+        if price <= i["stop"]:
+            return "STOPLOSS HIT"
+        if price >= i["target"]:
+            return "TARGET HIT"
+        if price > i["entry"]:
+            return f"WAITING: {(price / i['entry'] - 1) * 100:.1f}% above the buy limit"
+        return "FILLED: inside the demand zone"
     if high < i["entry"]:
         return f"WAITING: {(i['entry'] / price - 1) * 100:.1f}% below the trigger"
     if price <= i["stop"]:
@@ -289,7 +305,7 @@ def live_status(gaps: bool = False) -> str:
         q = quotes.get(i["symbol"])
         status = swing_status(i, q["price"], q["high"]) if q else "no live price"
         out.append(f"| {i['rank']} | {i['symbol'].removesuffix('.NS')} | {i['grade']} | "
-                   f"{q['price']:,.2f} | {i['entry']:,.2f} ({i['max_entry']:,.2f}) | {i['stop']:,.2f} | "
+                   f"{q['price']:,.2f} | {entry_cell(i)} | {i['stop']:,.2f} | "
                    f"{i['target']:,.2f} | **{status}** |" if q else
                    f"| {i['rank']} | {i['symbol'].removesuffix('.NS')} | {i['grade']} | - | {i['entry']:,.2f} | "
                    f"{i['stop']:,.2f} | {i['target']:,.2f} | {status} |")

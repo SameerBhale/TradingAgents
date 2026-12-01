@@ -48,6 +48,14 @@ The eight setups:
   above its 50-EMA nor more than 6% under its 50-DMA. Buy-stop above the day; stop under
   its low. His "Alpha new high before price" trigger was tested and dropped (10-year test:
   85 trades, mixed); the pocket pivot in a base made money in all four periods.
+- ``demand``: a fresh demand zone (supply and demand, Sam Seiden / Online Trading Academy):
+  a rally, a base of 1-5 small-bodied candles, then a big up candle on 1.5x+ volume that
+  leaves the base (rally-base-rally). Zone = the base (top of its candle bodies down to its
+  low). Once price has run 6%+ away, a LIMIT buy waits at the top of the zone for the first
+  pullback into it; stop just under the zone; only when the run-up high (the supply above)
+  is 3R+ away, in a stage-2 uptrend. 10-year test: 1,265 trades, +0.27R, positive in all four
+  periods. Its stop is the zone (usually 2-4%), not the 5-10% band, and its 2R target is
+  under 10% (a forced 5-10% stop or a 10% target both lost in 2025-26).
 - ``ct``: the same retest after a CT (counter-trendline) break: a falling line through
   the highest swing high of the year and the lower swing highs after it, broken on 1.5x
   volume. A reversal, so it needs the 50-DMA, not a full stage-2 trend.
@@ -74,7 +82,8 @@ COST_PCT = 0.30
 class Setup:
     """A trade plan from a signal bar."""
     strategy: str
-    entry_type: str          # "stop": buy-stop at ``entry`` next session; "open": buy the next open
+    entry_type: str          # "stop": buy-stop at ``entry`` next session; "open": buy the next open;
+                             # "limit": buy limit at ``entry`` (fills only if price comes down to it)
     entry: float             # trigger (stop entries) or reference price (the signal close)
     stop: float
     target: float | None     # fixed target, or None when the exit is a signal
@@ -87,7 +96,7 @@ class Setup:
         return (self.entry - self.stop) / self.entry * 100
 
 
-STRATEGIES = ("breakout", "vcp", "flag", "ep", "crossback", "retest", "ct", "bbb")
+STRATEGIES = ("breakout", "vcp", "flag", "ep", "crossback", "retest", "ct", "bbb", "demand")
 LABELS = {
     "breakout": "52-week high breakout",
     "vcp": "Minervini VCP (tight base, stage-2 uptrend)",
@@ -97,6 +106,7 @@ LABELS = {
     "retest": "Breakout + retest (old resistance holds as support)",
     "ct": "CT trendline breakout + retest",
     "bbb": "Buy before breakout (pocket pivot in a base)",
+    "demand": "Demand zone (limit buy on the first pullback into a rally-base-rally zone)",
 }
 SOURCES = {
     "breakout": "52-week-high breakouts (Darvas, O'Neil); tested on NSE 2017-2026",
@@ -108,6 +118,7 @@ SOURCES = {
               "cup and handle (O'Neil), ascending triangle (Bulkowski)",
     "ct": "Counter-trendline breakout and retest (Indian price-action practice)",
     "bbb": "Buy Before Breakout (@VCPSwing on X); pocket pivots (Gil Morales & Chris Kacher)",
+    "demand": "Supply and demand zones (Sam Seiden, Online Trading Academy); tested on NSE 2017-2026",
 }
 # The level a retest setup broke, in plain words (``rt_kind``).
 RETEST_KINDS = {1: "all-time high (multi-year base)", 2: "52-week high", 3: "ascending triangle",
@@ -243,6 +254,7 @@ def _indicators(df: pd.DataFrame) -> pd.DataFrame:
     new["ema50"] = c.ewm(span=50, adjust=False).mean()
     cols = {**base, **new}
     cols.update(_retest_columns(df, cols))
+    cols.update(_demand_columns(df, cols))
     return E.with_columns(df, cols)
 
 
@@ -385,6 +397,77 @@ def _retest_columns(df: pd.DataFrame, cols) -> dict[str, np.ndarray]:
     return out
 
 
+# Demand zones (supply and demand). Tested 2017-2026 on the 10-year cache, 2026-12-01.
+DZ_MAX_BASE = 5          # base candles (body <= half the range)
+DZ_LEG_BODY = 0.6        # leg-out candle: body >= 60% of its range,
+DZ_LEG_ATR = 1.5         # range >= 1.5 ATR,
+DZ_LEG_VOL = 1.5         # volume >= 1.5x the 50-day average
+DZ_MAX_ZONE_PCT = 8.0    # zone height at most 8% of price (it is the stop)
+DZ_DEPART_PCT = 6.0      # price must run 6%+ (and 2 zone heights) above it within 15 sessions
+DZ_MAX_AGE = 250         # a zone untouched for a year is forgotten
+DZ_MIN_RR = 3.0          # the supply above (the run-up high) at least 3R from the entry
+DZ_NEAR_PCT = 12.0       # only while the close is within 12% of the zone (tested: +0.25R; a 5% limit dropped the
+                         # best trades, the fast falls into a zone, to +0.19R)
+
+
+def _demand_columns(df: pd.DataFrame, cols) -> dict[str, np.ndarray]:
+    """The nearest fresh rally-base-rally demand zone under price at each close:
+    ``dz_prox`` (top of the zone, the limit buy), ``dz_dist`` (its bottom), ``dz_peak`` (the
+    high of the run away from it: the supply above) and ``dz_age``. A zone is consumed by the
+    first bar that trades into it (fresh zones only), whether or not a trade was taken."""
+    o, h = df["Open"].to_numpy(dtype=float), df["High"].to_numpy(dtype=float)
+    low, c = df["Low"].to_numpy(dtype=float), df["Close"].to_numpy(dtype=float)
+    v = df["Volume"].to_numpy(dtype=float)
+    atr = cols["atr"].to_numpy(dtype=float)
+    vol50 = cols["vol50"].to_numpy(dtype=float)
+    n = len(c)
+    rng, body = h - low, np.abs(c - o)
+    boring = (rng > 0) & (body <= 0.5 * rng)
+    keys = ("dz_prox", "dz_dist", "dz_peak", "dz_age")
+    out = {k: np.full(n, np.nan) for k in keys}
+    zones: list[list] = []   # [t, prox, dist, peak, active]
+    for t in range(n):
+        keep = []
+        for z in zones:
+            zt, prox, dist, peak, active = z
+            if t - zt > DZ_MAX_AGE:
+                continue
+            if not active:
+                if low[t] < dist:
+                    continue
+                z[3] = peak = max(peak, h[t])
+                if peak >= prox * (1 + DZ_DEPART_PCT / 100) and peak >= prox + 2 * (prox - dist):
+                    z[4] = True
+                elif t - zt > 15:
+                    continue
+            elif low[t] <= prox:
+                continue           # first touch: the zone is used up
+            else:
+                z[3] = max(peak, h[t])
+            keep.append(z)
+        zones = keep
+        # A new zone: bar t is a big up candle on volume out of 1-5 small-bodied candles
+        # that followed a rally (rally-base-rally).
+        if (t >= 12 and c[t] > o[t] and rng[t] > 0 and body[t] >= DZ_LEG_BODY * rng[t]
+                and atr[t - 1] > 0 and rng[t] >= DZ_LEG_ATR * atr[t - 1]
+                and vol50[t] > 0 and v[t] >= DZ_LEG_VOL * vol50[t]):
+            k = 0
+            while k < DZ_MAX_BASE and boring[t - 1 - k]:
+                k += 1
+            if k:
+                b0 = t - k
+                prox = max(o[b0:t].max(), c[b0:t].max())
+                dist = min(low[b0:t].min(), low[t])
+                if (c[t] > h[b0:t].max() and prox > dist and (prox - dist) / prox * 100 <= DZ_MAX_ZONE_PCT
+                        and b0 - 6 >= 0 and c[b0 - 1] > c[b0 - 6]):
+                    zones.append([t, prox, dist, h[t], False])
+        live = [z for z in zones if z[4]]
+        if live:
+            z = max(live, key=lambda z: z[1])   # the nearest zone under price is touched first
+            out["dz_prox"][t], out["dz_dist"][t], out["dz_peak"][t], out["dz_age"][t] = z[1], z[2], z[3], t - z[0]
+    return out
+
+
 def add_rs_rank(inds: dict[str, pd.DataFrame], extra: dict[str, pd.DataFrame] | None = None) -> None:
     """Minervini's relative-strength rank: each stock's weighted 12-month return as a
     percentile (0-99) of the whole universe on each date, written into ``ind["rs_rank"]``.
@@ -405,7 +488,7 @@ def add_rs_rank(inds: dict[str, pd.DataFrame], extra: dict[str, pd.DataFrame] | 
 # Follow the money (delivery % trend). Episodic pivots are exempt.
 MONEY_IN = 1.05
 MONEY_OUT = 1.00
-MONEY_EXEMPT = ("ep",)
+MONEY_EXEMPT = ("ep", "demand")   # demand: tested without the delivery filter
 EXIT_RULE = ("sell half at the target and move the stop to your buy price; "
              "sell the rest on a close below the 20-day EMA (next open)")
 
@@ -577,6 +660,15 @@ def _rule(name: str, ind: pd.DataFrame, market: pd.DataFrame | None, once) -> np
             & (c > _shift(x["High"], 1)) & (x["close_pos"] >= 0.5)         # the bounce
             & (c >= lvl) & (c <= lvl * 1.08)                               # near the level, not extended
         )
+    if name == "demand":
+        prox, dist = x["dz_prox"], x["dz_dist"]
+        stop = dist * DZ_STOP_BUFFER
+        return (
+            base & mkt_ok()
+            & (c > x["sma200"]) & (x["sma50"] > x["sma200"]) & (x["sma200"] > _shift(x["sma200"], 22))
+            & (prox > stop) & ((x["dz_peak"] - prox) >= DZ_MIN_RR * (prox - stop))
+            & (c <= prox * (1 + DZ_NEAR_PCT / 100))
+        )
     if name == "bbb":
         piv = x["bbb_pivot"]
         return (
@@ -592,6 +684,10 @@ def _rule(name: str, ind: pd.DataFrame, market: pd.DataFrame | None, once) -> np
 # Swing stop band (percent below the entry). None leaves each strategy's own stop.
 # 5-10% (targets 2R = 10-20%): tested 2017-2026 on a point-in-time universe, breakouts
 # kept their edge (+0.53% / +0.71% / +0.04% per trade by period vs +0.53 / +0.48 / +0.11%).
+DZ_STOP_BUFFER = 0.995   # demand stop: 0.5% under the zone
+DZ_MIN_STOP_PCT = 2.0    # demand stop at least 2% under the entry (user: 2-8%; tested +0.27R vs +0.25R for
+                         # the raw zone, whose sub-2% stops get shaken out by noise)
+STOP_BAND_EXEMPT = ("demand",)   # its stop is the zone (tested), not the 5-10% band
 STOP_MIN_PCT: float | None = 5.0
 STOP_MAX_PCT: float | None = 10.0
 TARGET_R = 2.0
@@ -600,7 +696,7 @@ TARGET_R = 2.0
 def setup_for(name: str, row: pd.Series) -> Setup | None:
     """The trade plan for a signal bar of strategy ``name``, inside the stop band."""
     s = _raw_setup(name, row)
-    if s is None or (STOP_MIN_PCT is None and STOP_MAX_PCT is None):
+    if s is None or name in STOP_BAND_EXEMPT or (STOP_MIN_PCT is None and STOP_MAX_PCT is None):
         return s
     stop = s.stop
     if STOP_MIN_PCT is not None:
@@ -639,6 +735,11 @@ def _raw_setup(name: str, row: pd.Series) -> Setup | None:
         trigger = round(float(row["High"]) * 1.001, 2)
         stop = min(float(row["rt_low"]), float(row["rt_level"]) * 0.99) * 0.995
         return _fixed(name, trigger, stop, 2.0)
+    if name == "demand":
+        entry = float(row["dz_prox"])
+        stop = min(float(row["dz_dist"]) * DZ_STOP_BUFFER, entry * (1 - DZ_MIN_STOP_PCT / 100))
+        s = _fixed(name, entry, stop, 2.0)
+        return None if s is None else Setup(name, "limit", s.entry, s.stop, s.target, s.exit_rule, None)
     raise ValueError(f"unknown strategy {name!r}")
 
 
@@ -711,11 +812,18 @@ def simulate(ind: pd.DataFrame, i: int, s: Setup, arrays) -> dict | None:
     o, h, low, c, ema20 = arrays
     n = len(o)
     e = i + 1
-    if e >= n or h[e] < s.entry:
+    if e >= n:
         return None
-    entry = max(s.entry, o[e])
-    if entry > s.entry * 1.03:
-        return None  # gapped >3% over the trigger: no chasing
+    if s.entry_type == "limit":
+        if low[e] > s.entry or o[e] <= s.stop:
+            return None  # never came down to the order, or opened through the stop
+        entry = min(s.entry, o[e])
+    else:
+        if h[e] < s.entry:
+            return None
+        entry = max(s.entry, o[e])
+        if entry > s.entry * 1.03:
+            return None  # gapped >3% over the trigger: no chasing
     risk = entry - s.stop
     if risk <= 0:
         return None

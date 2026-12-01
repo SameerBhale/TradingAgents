@@ -2,9 +2,10 @@
 name: trade-setups
 description: >-
   NSE trade list: top 5 swing setups (stop 5-10%, target 10-20% for half, rest trailed on
-  the 20 EMA, no time limit) from eight strategies (52-week breakout, Minervini VCP,
+  the 20 EMA, no time limit) from nine strategies (52-week breakout, Minervini VCP,
   Qullamaggie flag and episodic pivot, Kell EMA crossback, breakout + retest, CT + retest,
-  @VCPSwing buy before breakout)
+  @VCPSwing buy before breakout, supply/demand zone; the demand zone uses its own 2-8% zone stop
+  and a 2R target)
   and top 3 value buys (3-12 months), with BEST / BETTER / GOOD / OK / AVOID verdicts; liquid
   micro caps included with a caution. No money or quantity. Use for /trade-setups,
   /trade-setup, "setups", "what to buy", "swing setups", "value buy", "how long to hold".
@@ -42,7 +43,9 @@ asks "why" about a pick (`~/.tradingagents/scans/setups-<date>.json`, docs/STRAT
    risk, the stop can gap; half size). For value, a one-off profit jump is not growth.
 3. What to do: swing = stop-limit buy (trigger = buy above, limit = max) before 09:15;
    after the fill a GTT OCO with the stop and the target for HALF; when the target fills,
-   stop to cost and sell the rest on a close below the 20-day EMA. Value = limit buy at or
+   stop to cost and sell the rest on a close below the 20-day EMA. A "Demand zone" row is a plain
+   LIMIT buy at the price shown (fills only if the stock falls into the zone; stop under the zone,
+   usually 2-4%; no buy-stop). Value = limit buy at or
    below the price, stop and target as a GTT OCO, review each quarterly result. Skip AVOID.
    Offer `stock-report` for the top value buy (run it only on a yes).
 

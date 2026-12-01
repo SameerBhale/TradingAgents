@@ -25,6 +25,7 @@ from rich.markdown import Markdown
 from cli.console import console
 from cli.scan import scans_dir
 from tradingagents.journal import Journal
+from tradingagents.scanner.daily import entry_cell
 
 # Sizing is not shown; run_daily still needs a nominal account for its internal fields.
 _NOMINAL_CAPITAL = 100_000.0
@@ -104,7 +105,9 @@ def _money(i: dict) -> str:
         return f"IN ({i['dp_trend']:.2f}x)"
     if mf == "flat":
         return f"flat ({i['dp_trend']:.2f}x)"
-    return {"exempt": "n/a (news)", "unknown": "no data"}.get(mf, "-")
+    if mf == "exempt":
+        return "n/a (zone)" if i.get("strategy") == "demand" else "n/a (news)"
+    return {"unknown": "no data"}.get(mf, "-")
 
 
 def _record(i: dict, records: dict, micro_records: dict | None = None) -> str:
@@ -178,7 +181,8 @@ def render_multibagger(mb: dict) -> list[str]:
 
 
 SHORT_SETUP = {"breakout": "52w breakout", "vcp": "VCP", "flag": "Q-flag", "ep": "Episodic pivot",
-               "crossback": "EMA crossback", "retest": "BO+retest", "ct": "CT+retest", "bbb": "Buy before BO"}
+               "crossback": "EMA crossback", "retest": "BO+retest", "ct": "CT+retest", "bbb": "Buy before BO",
+               "demand": "Demand zone"}
 
 
 def _short_name(name: str) -> str:
@@ -236,7 +240,7 @@ def render_brief(r: dict) -> str:
         out.append(
             f"| {i['rank']} | {_short_name(i['name'])} ({i['symbol'].removesuffix('.NS')}) | {i['cap']} | "
             f"{SHORT_SETUP.get(i['strategy'], i['strategy'])} | {_money(i)} | {_record(i, recs, mrecs)} | "
-            f"{_brief_verdict(i)} | {i['entry']:,.2f} ({i['max_entry']:,.2f}) | {i['stop']:,.2f} -{i['risk_pct']:.1f}% | "
+            f"{_brief_verdict(i)} | {entry_cell(i)} | {i['stop']:,.2f} -{i['risk_pct']:.1f}% | "
             f"{i['target']:,.2f} +{i['reward_pct']:.1f}% | {hold} |")
     if not swing["ideas"]:
         out.append("| - | No setup inside the 5-10% stop / 10-20% target bands today | | | | | | | | | |")
@@ -321,7 +325,7 @@ def render_markdown(r: dict) -> str:
     for i in swing["ideas"]:
         out.append(
             f"| {i['rank']} | {i['name']} | {i['symbol'].removesuffix('.NS')} | {i['cap']} | {i['strategy_label']} | "
-            f"{_money(i)} | {_record(i, swing['records'], swing.get('micro_records'))} | **{i['verdict']}** | {i['entry']:,.2f} ({i['max_entry']:,.2f}) | {i['stop']:,.2f} (-{i['risk_pct']:.1f}%) | "
+            f"{_money(i)} | {_record(i, swing['records'], swing.get('micro_records'))} | **{i['verdict']}** | {entry_cell(i)} | {i['stop']:,.2f} (-{i['risk_pct']:.1f}%) | "
             f"{i['target']:,.2f} (+{i['reward_pct']:.1f}%) | {_exit_text(i)} | {_hold(i, swing['records'])} |"
         )
     if not swing["ideas"]:
@@ -379,7 +383,8 @@ def render_markdown(r: dict) -> str:
         "setup is losing money lately or the news is bad. **MICRO CAP** rows use the same scale on the setup's "
         "micro-cap record, at half the size you would use on a bigger stock. Money flow: delivery % trend (20-day vs 100-day average); IN is "
         "1.05x or more, money OUT setups are dropped. Swing entry: a stop-limit buy (trigger = buy above, "
-        "limit = max) before 09:15; after the fill, a GTT OCO with the stoploss and the target for HALF the "
+        "limit = max) before 09:15 (Demand zone rows: a plain LIMIT buy at the price shown; it fills only if the "
+        "stock falls into the zone, and its stop is the zone, usually 2-4%, with a 2R target under 10%); after the fill, a GTT OCO with the stoploss and the target for HALF the "
         "shares. When the target fills, move the stop on the rest to your buy price and sell it on a close below "
         "the 20-day EMA. No time limit. Not investment advice.",
     ]
