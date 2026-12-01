@@ -64,7 +64,9 @@ def _get(url: str, retries: int = 4) -> list:
 
 def _frame(candles: list) -> pd.DataFrame:
     if not candles:
-        return pd.DataFrame(columns=["open", "high", "low", "close", "volume"])
+        # float columns: an object-dtype empty frame turns every column of a later concat into object
+        # (pandas 3), which crashed the live engine on the first day of a new month
+        return pd.DataFrame(columns=["open", "high", "low", "close", "volume"], dtype=float)
     df = pd.DataFrame(candles, columns=["ts", "open", "high", "low", "close", "volume", "oi"])
     df["ts"] = pd.to_datetime(df["ts"]).dt.tz_localize(None)
     return df.set_index("ts").sort_index()[["open", "high", "low", "close", "volume"]].astype(float)
@@ -96,9 +98,10 @@ def bars(key: str, start: date = START, end: date | None = None, minutes: int = 
         if frm < this_month and len(df):
             df.to_parquet(path)
         parts.append(df)
+    parts = [p for p in parts if len(p)]
     if not parts:
         return _frame([])
-    df = pd.concat(parts)
+    df = pd.concat(parts).astype(float)
     df = df[~df.index.duplicated(keep="last")].sort_index()
     return df[(df.index.date >= start) & (df.index.date <= end)]
 
