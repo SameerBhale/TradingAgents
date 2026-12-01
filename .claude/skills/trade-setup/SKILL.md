@@ -1,10 +1,10 @@
 ---
 name: trade-setup
 description: >-
-  Alias of /trade-setups: top 5 NSE swing setups and top 3 value buys with entry, stop,
+  Alias of /trade-setups: top 10 NSE swing setups and top 10 value buys with entry, stop,
   target, hold and a BEST / BETTER / GOOD / OK / AVOID verdict. Use when the user types
   /trade-setup.
-argument-hint: "[-all] [--with-core] [--top 5] [--value 3] [--no-micro] [--refresh]"
+argument-hint: "[-all] [--with-core] [--limit 10] [--no-micro] [--refresh]"
 ---
 
 # trade-setup
@@ -14,15 +14,17 @@ The scanner owns every number: never invent or change a price, level or date.
 ## Run
 
 ```bash
-tradingagents setups --brief --strict
+tradingagents setups --brief --strict --top 20 --value 20 --limit 10
 ```
 
 `--strict` is the user's standing choice (2026-11-30): swing shows only BEST / BETTER / GOOD (OK and AVOID
 hidden); value shows GOOD and OK (fundamentally sound), AVOID hidden. Hidden ideas are still logged and
 scored by `calls review`. When strict leaves no swing trade, say "No BEST or GOOD swing trade today."
+Top 10 of each (user, 2026-12-02): up to 10 swing rows shown BEST first, then BETTER, then GOOD, and up
+to 10 value rows (GOOD / OK), from a pool of 20 each. Demand zones stay as designed: at most 2 zone rows.
 - `-all`, `--all` or "all": `tradingagents setups --brief --all` (every grade, plus the core and the
   multibagger list; replaces --strict). Print the multibagger section as given.
-- "with core" (without all): `tradingagents setups --brief --strict --with-core`.
+- "with core" (without all): `tradingagents setups --brief --strict --top 20 --value 20 --limit 10 --with-core`.
 Pass the user's arguments. `--with-core` only when asked. The multibagger list is NOT part
 of this (it is /multibagger) except with `--all`. If the header date is older than the last session, say so
 and re-run with `--refresh` after 18:00 IST. Do not open the JSON or docs unless the user

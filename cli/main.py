@@ -268,6 +268,7 @@ def setups(
                                      help="Also update and show the 3-5 year multibagger list (see `multibagger`)"),
     strict: bool = typer.Option(False, "--strict", help="Swing: only BEST / BETTER / GOOD; value: no AVOID (all are still logged)"),
     show_all: bool = typer.Option(False, "--all", help="Everything: every grade, plus the core and the multibagger list"),
+    limit: int = typer.Option(0, "--limit", help="With --strict: show at most this many swing and value rows"),
 ):
     """Top 5 swing setups (short term) and top 3 value buys (medium/long term).
 
@@ -282,7 +283,7 @@ def setups(
 
     try:
         code = setups_command(top, value, refresh, as_json, markdown, no_news, with_core, mode.lower(), micro,
-                              multibagger, brief, strict)
+                              multibagger, brief, strict, limit or None)
     except (RuntimeError, ValueError) as exc:
         console.print(f"[red]{escape(str(exc))}[/red]")
         raise typer.Exit(code=1) from None
@@ -379,7 +380,7 @@ def allocate(
 
 @app.command("weekly")
 def weekly(dry_run: bool = typer.Option(False, "--dry-run", help="Print instead of sending")):
-    """Saturday summary on Telegram / Gmail: swing & value calls, option trades, paper test, data."""
+    """Saturday summary on Telegram / Gmail: trade plan, swing & value results, option trades."""
     from tradingagents import weekly as wk
 
     for subject, body in wk.send(dry_run=dry_run):

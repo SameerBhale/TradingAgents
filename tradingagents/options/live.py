@@ -12,7 +12,10 @@ THE RULE (intraday; signals on the index's own 5-minute chart; risk in OPTION pr
   5. Target  : sell HALF at +2x the stop (Nifty +40 points); hold the rest until a 5-min close above
                the 21 EMA. Everything out by 15:15. Nothing overnight.
   6. One trade at a time, at most 3 a day (in practice 0-2: one per index).
-Calls and Bank Nifty did not pass the backtest and are not alerted.
+Calls and Bank Nifty did not pass the backtest and are not alerted as part of this rule.
+
+The second live rule, the expiry-day opening-range breakout (CE or PE), lives in orb.py; the watcher runs
+both and alerts each separately.
 
 The live code calls the same strategy function the backtest used; `replay` runs any past day
 minute by minute to prove the live engine and the backtest agree.
@@ -175,9 +178,11 @@ class Trade:
     grade: str = "GOOD"
     rv5: float | None = None
     exits: list = field(default_factory=list)    # [{"leg", "premium", "reason", "ts"}] for the journal
+    rule: str = "PUT"                # "PUT" (this module) or "ORB" (orb.py)
+    idx_target: float | None = None  # ORB: index level of the target
 
     def key(self) -> str:
-        return f"{self.symbol}-{self.signal_ts:%H%M}"
+        return f"{'ORB-' if self.rule == 'ORB' else ''}{self.symbol}-{self.signal_ts:%H%M}"
 
 
 def _vix_at(vix1: pd.DataFrame, at) -> tuple[float, float]:
@@ -471,7 +476,20 @@ def card(t: Trade) -> str:
 
 
 EVENT_SUBJECT = {"armed": "GET READY", "entry": "BUY", "half": "SELL HALF", "stop": "STOPLOSS",
-                 "trail": "SELL REST", "squareoff": "SQUARE OFF", "cancel": "CANCELLED"}
+                 "trail": "SELL REST", "squareoff": "SQUARE OFF", "cancel": "CANCELLED", "target": "TARGET HIT"}
+
+
+def all_trades(d: date, now: datetime | None = None, live_quote: bool = True) -> list[Trade]:
+    """Both live rules: the put rule (this module) and the expiry-day ORB (orb.py)."""
+    from tradingagents.options import orb
+    return evaluate(d, now, live_quote) + orb.evaluate(d, now, live_quote)
+
+
+def any_card(t: Trade) -> str:
+    if t.rule == "ORB":
+        from tradingagents.options import orb
+        return orb.card(t)
+    return card(t)
 
 
 # ---------------------------------------------------------------- state, log, watch
@@ -516,7 +534,7 @@ def cycle(send: bool = True) -> list[str]:
     st = _state(d)
     msgs = []
     poll_ticks(now)
-    for t in evaluate(d):
+    for t in all_trades(d):
         k_entry = t.key()
         if t.fill_ts and k_entry in st.get("entries", {}):   # keep the levels sent in the BUY alert
             e = st["entries"][k_entry]
@@ -525,10 +543,11 @@ def cycle(send: bool = True) -> list[str]:
             ev_id = f"{t.key()}:{k}"
             if ev_id in st["sent"]:
                 continue
-            subject = f"[Option] {EVENT_SUBJECT.get(k, k)}: {contract(t)}" +                 (f" ({t.expiry:%d %b} expiry)" if t.expiry else "")
+            subject = f"[Option] {EVENT_SUBJECT.get(k, k)}: {contract(t)}" + \
+                (f" ({t.expiry:%d %b} expiry)" if t.expiry else "") + (" [expiry-day ORB]" if t.rule == "ORB" else "")
             if k == "entry":
                 subject += f" @ {t.entry:.2f}, SL {t.sl:.2f}, T {t.target:.2f}"
-            body = card(t) + "\n\nIntraday only. Not investment advice; you place every order."
+            body = any_card(t) + "\n\nIntraday only. Not investment advice; you place every order."
             if send:
                 from tradingagents.options.notify import send as notify
                 try:
@@ -548,11 +567,6 @@ def cycle(send: bool = True) -> list[str]:
             if k != "armed":
                 _log_call(t, k)
             msgs.append(f"{subject}\n{body}")
-    try:                                   # silent paper test of the call candidate: records, never sends
-        from tradingagents.options import paper
-        paper.capture(d, now)
-    except Exception as exc:
-        logger.warning("paper capture failed: %s", exc)
     noon = _noon_update(d, now, st, send)
     if noon:
         msgs.append(noon)
@@ -603,23 +617,8 @@ def watch(every_sec: int = 15, send: bool = True) -> None:
                 journal.settle()
             except Exception as exc:
                 logger.warning("journal settle failed: %s", exc)
-            try:
-                from tradingagents.options import paper
-                paper.settle(send=True)
-            except Exception as exc:
-                logger.warning("paper settle failed: %s", exc)
-            try:
-                from tradingagents.options import flow
-                flow.compact()
-            except Exception as exc:
-                logger.warning("flow compact failed: %s", exc)
             return
         if now.time() >= OPEN:
-            try:                              # OI / order-flow data collection, own thread (no signals)
-                from tradingagents.options import flow
-                flow.start()
-            except Exception as exc:
-                logger.warning("flow collector failed to start: %s", exc)
             try:
                 for m in cycle(send):
                     print(m.splitlines()[0], flush=True)
@@ -636,7 +635,7 @@ def now_text() -> str:
     st = _state(now.date())
     out = []
     poll_ticks(now)
-    for t in evaluate(now.date()):
+    for t in all_trades(now.date()):
         if t.state not in ("ARMED", "ACTIVE", "HALF_BOOKED", "TRAILED"):
             continue
         e = st.get("entries", {}).get(t.key())
@@ -647,7 +646,7 @@ def now_text() -> str:
             journal.record(t, "optiontrade")
         except Exception as exc:
             logger.warning("journal failed: %s", exc)
-        out.append(card(t))
+        out.append(any_card(t))
     return "\n\n".join(out)
 
 
@@ -656,12 +655,13 @@ def replay(d: date, step_min: int = 1) -> list[str]:
     seen, out = set(), []
     t0 = datetime.combine(d, OPEN) + timedelta(minutes=step_min)
     while t0.time() <= CLOSE:
-        for t in evaluate(d, now=t0, live_quote=False):
+        for t in all_trades(d, now=t0, live_quote=False):
             for k, ts, txt in t.events:
                 if (t.key(), k) not in seen:
                     seen.add((t.key(), k))
-                    lvl = f"price {t.entry:.2f} SL {t.sl:.2f} T {t.target:.2f}" if t.entry else ""
-                    out.append(f"{t0:%H:%M} {EVENT_SUBJECT.get(k, k):10s} {contract(t)} exp {t.expiry:%d %b} | "
+                    lvl = f"price {t.entry:.2f} SL {t.sl:.2f} T {t.target:.2f}" if t.entry else (t.note or "")
+                    exp = f" exp {t.expiry:%d %b}" if t.expiry else ""
+                    out.append(f"{t0:%H:%M} {EVENT_SUBJECT.get(k, k):10s} [{t.rule}] {contract(t)}{exp} | "
                                f"{lvl} | {txt}")
         t0 += timedelta(minutes=step_min)
     return out

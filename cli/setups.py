@@ -393,7 +393,8 @@ def render_markdown(r: dict) -> str:
 
 def setups_command(top: int, value_top: int, refresh: bool, as_json: bool, markdown: bool, no_news: bool,
                    with_core: bool = False, mode: str = "balanced", micro: bool = True,
-                   multibagger: bool = False, brief: bool = False, strict: bool = False) -> int:
+                   multibagger: bool = False, brief: bool = False, strict: bool = False,
+                   limit: int | None = None) -> int:
     def progress(done, total):
         if not (as_json or markdown):
             console.print(f"[dim]Downloading daily bars {done}/{total}...[/dim]")
@@ -406,7 +407,7 @@ def setups_command(top: int, value_top: int, refresh: bool, as_json: bool, markd
     with open(stem + ".md", "w", encoding="utf-8") as fh:
         fh.write(md_text)
     if strict:                       # display only: the saved list and the calls log keep every idea
-        r = strict_view(r)
+        r = strict_view(r, limit)
         md_text = render_markdown(r)
     if as_json:
         print(json.dumps(r, indent=1, default=float))
@@ -424,8 +425,10 @@ STRICT_GRADES = ("BEST", "BETTER", "GOOD")
 STRICT_VALUE = ("BEST", "BETTER", "GOOD", "OK")      # value: OK kept (fundamentally sound; user's choice)
 
 
-def strict_view(r: dict) -> dict:
+def strict_view(r: dict, limit: int | None = None) -> dict:
     """Only BEST / BETTER / GOOD swing ideas (OK and AVOID hidden) and value picks without AVOID.
+    Swing rows are shown BEST first, then BETTER, then GOOD (by score within a grade), demand zones included
+    (the scan lists at most 2). With ``limit``: at most that many swing rows and value rows.
     Every idea is still logged and scored by `calls review`, so the hidden ones can be compared later."""
     import copy
 
@@ -433,6 +436,9 @@ def strict_view(r: dict) -> dict:
     sw = r["swing"]
     keep = [i for i in sw["ideas"] if (i.get("tier") or i["grade"]) in STRICT_GRADES]
     hidden = len(sw["ideas"]) - len(keep)
+    order = {g: n for n, g in enumerate(STRICT_GRADES)}
+    keep = sorted(keep, key=lambda i: (order.get(i.get("tier") or i["grade"], 9), -(i.get("score") or 0)))
+    keep = keep[:limit] if limit else keep
     for n, i in enumerate(keep, 1):
         i["rank"] = n
     sw["ideas"] = keep
@@ -443,6 +449,7 @@ def strict_view(r: dict) -> dict:
     if val.get("picks") is not None:
         vk = [v for v in val["picks"] if v["verdict"].split(":")[0].split(" [")[0].strip() in STRICT_VALUE]
         vh = len(val["picks"]) - len(vk)
+        vk = vk[:limit] if limit else vk
         for n, v in enumerate(vk, 1):
             v["rank"] = n
         val["picks"] = vk

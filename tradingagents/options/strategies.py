@@ -359,13 +359,13 @@ def orb_retest(df5: pd.DataFrame, symbol: str) -> list[Order]:
     return out
 
 
-# ---- Plain 9 / 20 EMA crossover with a confirmation candle (PAPER only: calls, see options/paper.py) ----------
+# ---- Plain 9 / 20 EMA crossover with a confirmation candle (research only: tested, not live) ----------------
 def ema_cross(df5: pd.DataFrame, symbol: str, slow: int = 20, confirm: bool = True) -> list[Order]:
     """CE when, on a 5-min close, the 9 EMA crosses above the `slow` EMA on a green candle; with
     confirm=True buy only on a break of that candle's high. Stop just under the slow EMA; no fixed target
     (the simulation books half at +2x the premium stop and trails the rest on the slow EMA). PE mirrors.
     Tested Nov 2026 for calls: 1.98 / 1.44 profit factor but 0.91 on 2025-26 with premiums 5% worse,
-    so it runs as a silent paper test, never as an alert."""
+    so it is not alerted (its paper test was dropped on 2 Dec 2026)."""
     out: list[Order] = []
     c, o = df5["close"], df5["open"]
     e9 = c.ewm(span=9, adjust=False).mean()

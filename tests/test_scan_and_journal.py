@@ -489,3 +489,21 @@ def test_demand_zone_signal_and_limit_fill():
     h2, low2 = h.copy(), low.copy()
     low2[len(ind)] = s.entry * 1.02
     assert S.simulate(pd.DataFrame(index=idx), len(ind) - 1, s, (o, h2, low2, c, ema)) is None
+
+
+def test_strict_shows_best_then_better_then_good_and_limits_rows():
+    from cli.setups import strict_view
+
+    def idea(sym, tier, score, strat="vcp"):
+        return {"symbol": sym, "strategy": strat, "tier": tier, "grade": "GOOD", "score": score, "rank": 0}
+    ideas = [idea(f"G{n}", "GOOD", 90 - n) for n in range(10)] + [idea("B1", "BETTER", 5), idea("B2", "BETTER", 7)] + \
+            [idea("Z1", "BEST", 1, "demand"), idea("Z2", "BEST", 2, "demand"), idea("X", None, 99)]
+    ideas[-1]["grade"] = "OK"
+    r = {"swing": {"ideas": ideas, "notes": []},
+         "value": {"picks": [{"verdict": "OK: small cap", "rank": n} for n in range(12)] + [{"verdict": "AVOID: x", "rank": 99}]}}
+    v = strict_view(r, 10)
+    syms = [i["symbol"] for i in v["swing"]["ideas"]]
+    assert syms == ["Z2", "Z1", "B2", "B1", "G0", "G1", "G2", "G3", "G4", "G5"]      # BEST, BETTER, GOOD; OK hidden
+    assert [i["rank"] for i in v["swing"]["ideas"]] == list(range(1, 11))
+    assert len(v["value"]["picks"]) == 10 and all("AVOID" not in p["verdict"] for p in v["value"]["picks"])
+    assert len(strict_view(r)["swing"]["ideas"]) == 14

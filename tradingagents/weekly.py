@@ -5,9 +5,9 @@
      GOOD / OK in or near the buy zone. Each line has entry, stop, target. (No core: the user runs
      `/trade-setup with core` or `-all` for it.)
   2. Results: per swing / value, the top 3 winners and top 3 losers of the last ~2 months, and the record.
-  3. Options: the week's put trades and live record, the call paper test, the data collected.
+  3. Options: the week's trades from the two live rules (put rule, expiry-day ORB) and their live records.
 
-Numbers come from the same code as `setups`, `calls review`, `options review` and `options paper`.
+Numbers come from the same code as `setups`, `calls review` and `options review`.
 `tradingagents weekly --dry-run` prints instead of sending.
 """
 
@@ -200,39 +200,36 @@ def results_text(today: date | None = None) -> str:
 
 
 def options_text(today: date | None = None) -> str:
-    from tradingagents.options import flow, journal, paper
+    from tradingagents.options import journal
 
     today = today or date.today()
     mon, fri = _week(today)
     journal.settle()
     db = journal.load()
-    week = [r for r in db.values() if mon <= date.fromisoformat(r["date"]) <= fri]
-    lines = [f"Week {mon:%d %b} - {fri:%d %b}", "", f"**Put trades this week ({len(week)})**"]
+    week = [r for r in db.values() if mon <= date.fromisoformat(r["date"]) <= fri and
+            (r.get("entry") or r.get("rule", "PUT") == "PUT")]      # an ORB day without a break is not a trade
+    lines = [f"Week {mon:%d %b} - {fri:%d %b}", "", f"**Option trades this week ({len(week)})**"]
     if not week:
         lines.append("None: no setup this week (no setup, no trade).")
     for r in sorted(week, key=lambda r: r["id"]):
         o = r.get("outcome") or {}
         res = f"{o['ret%']:+.1f}%" if o.get("status") == "closed" else o.get("status", "open")
-        lines.append(f"{date.fromisoformat(r['date']):%a} {r['contract']}: entry {r.get('entry', '-')}, "
+        tag = " [expiry-day ORB]" if r.get("rule") == "ORB" else ""
+        lines.append(f"{date.fromisoformat(r['date']):%a} {r['contract']}{tag}: entry {r.get('entry', '-')}, "
                      f"SL {r.get('sl', '-')}, target {r.get('target', '-')} -> {res}")
-    closed = [r["outcome"] for r in db.values() if (r.get("outcome") or {}).get("status") == "closed"]
-    if closed:
+    lines.append("")
+    for rule, name, bt in (("PUT", "Put rule", "2.60 / 4.81"), ("ORB", "Expiry-day ORB", "1.51-1.92 by year")):
+        closed = [r["outcome"] for r in db.values() if r.get("rule", "PUT") == rule
+                  and (r.get("outcome") or {}).get("status") == "closed"]
+        if not closed:
+            lines.append(f"{name}: no closed trades yet.")
+            continue
         wins = [o["ret%"] for o in closed if o["win"]]
         losses = [o["ret%"] for o in closed if not o["win"]]
         pf = (sum(wins) / -sum(losses)) if losses and sum(losses) < 0 else float("inf")
-        lines.append(f"Live record: {len(closed)} closed, {100 * len(wins) / len(closed):.0f}% won, profit factor "
-                     f"{'n/a' if pf == float('inf') else f'{pf:.2f}'} (backtest 2.60 / 4.81; judged at "
+        lines.append(f"{name} live record: {len(closed)} closed, {100 * len(wins) / len(closed):.0f}% won, profit "
+                     f"factor {'n/a' if pf == float('inf') else f'{pf:.2f}'} (backtest {bt}; judged at "
                      f"{journal.MIN_FOR_REVIEW}).")
-    lines.append("")
-    pdb = paper.load()
-    lines.append("**Call paper test** (practice only):")
-    for c, spec in paper.CANDIDATES.items():
-        prow = [r for r in paper._rows(pdb, c) if r.get("closed")]
-        pweek = [r for r in prow if mon <= date.fromisoformat(r["date"]) <= fri]
-        res = ", ".join(f"{r['ret%']:+.1f}%" for r in pweek) or "none"
-        lines.append(f"{c}. {spec['name']}: {len(pweek)} this week ({res}); {len(prow)} of {paper.MIN_FOR_REVIEW} so far.")
-    lines.append("")
-    lines.append(f"**Data:** {flow.status()}")
     return "\n".join(lines)
 
 

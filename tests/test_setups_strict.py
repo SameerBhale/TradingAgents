@@ -61,5 +61,5 @@ def test_all_flag_turns_on_core_and_multibagger_and_off_strict(monkeypatch):
 
     monkeypatch.setattr(cs, "setups_command", fake)
     CliRunner().invoke(app, ["setups", "--brief", "--strict", "--all"])
-    top, value, refresh, as_json, markdown, no_news, with_core, mode, micro, multibagger, brief, strict = seen["args"]
+    top, value, refresh, as_json, markdown, no_news, with_core, mode, micro, multibagger, brief, strict, limit = seen["args"]
     assert with_core and multibagger and brief and not strict

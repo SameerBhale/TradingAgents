@@ -1,9 +1,10 @@
-# Intraday index option buying: research and the live rule
+# Intraday index option buying: research and the two live rules
 
 `tradingagents options ...` and `/optiontrade`. Separate from the swing / value / multibagger code.
-Buying only (no selling), intraday only, Nifty 50 and Sensex.
+Buying only (no selling), intraday only, Nifty 50 and Sensex. Two rules are live (user's decision, 2 Dec 2026):
+the put rule below and the expiry-day ORB (next section). Nothing else is alerted.
 
-## The live rule
+## Live rule 1: the put rule
 
 Signals on the index's own 5-minute chart; risk managed in option premium points.
 
@@ -52,10 +53,42 @@ NSE premium at every alert so the live record can confirm or reject the backtest
 Stop on the index's 21 EMA, ATM put, 10:00-12:00, one trade a day: 2.30 / 3.99. Replaced because the
 premium-point stop is tighter, easier to place as a broker order, and tested better.
 
+## Live rule 2: expiry-day opening-range breakout (ORB), from 2 Dec 2026
+
+`tradingagents/options/orb.py`; alerted by the same watcher, recorded in the same journal (rule "ORB").
+
+| Step | Rule |
+|---|---|
+| Day | Only on the index's own weekly **expiry day** (Nifty Tuesday, Sensex Thursday; holiday shifts from the exchange calendar). |
+| Range | High and low of 09:15-09:45 (1-minute index prints). GET READY alert at 09:45 with both levels. |
+| Entry | First **fresh** break of either side between 10:00 and 13:00 (the minute before was inside the range): above -> **ATM CALL**, below -> **ATM PUT**. A call is never out of the money on the expiring contract. Noon rule: the expiring contract before 12:00, the next expiry after 12:00. One minute breaking both sides = no trade. |
+| Stoploss | The other side of the range (index level). |
+| Target | 2x the risk in index points; else everything out at 15:15. A minute touching both counts as the stop. |
+| Frequency | One trade per index per expiry day (~85 a year for both indices). Runs alongside the put rule. |
+| Size | The stop is wide on expiry day: the premium can fall 70-90% before it hits, so the risk is most of the premium paid. Size it so the whole premium is within 1-2% of capital. |
+
+Backtest (1-minute bars Jan 2022 - Nov 2026, same pricing, slippage and charges as the put rule):
+
+| Year | 2022 | 2023 | 2024 | 2025 | 2026 |
+|---|---|---|---|---|---|
+| Trades | 45 | 44 | 83 | 93 | 85 |
+| Profit factor | 1.92 | 1.91 | 1.87 | 1.51 | 1.75 |
+
+~41% winners; the top 5 wins are only 11% of the gains (not a few lucky trades). Premiums 5% worse at entry
+and exit: 1.59 (2022-24) / 1.36 (2025-26). The same ORB on non-expiry days fails (1.23 / 1.11, stressed
+0.58 / 0.62), and so does every ORB variant over all days (best 1.48 / 1.37, stressed 0.89 / 0.93; grid of
+OR 5/15/30/60 min x touch / 5-min close x stop opposite / middle / premium x target 1R/2R/3R/close).
+
+**Honest caveat.** It was found by splitting a 144-variant ORB grid by day type, which flatters it; expiry-day
+option prices move fast and come from the model in the backtest. The live record (`options review`, judged at
+20 closed trades) must confirm it. Live check: `options replay <date>` reproduced the backtest's ORB trades
+on all 26 expiry days of Sep-Nov 2026.
+
 ## Alerts
 
 `options watch` (Task Scheduler, 09:14 weekdays) checks every 15 seconds (live NSE / BSE index prints merged into the forming minute, so triggers and stops alert within ~15 s; signals still use completed 5-min candles only) and sends GET READY / BUY /
-SELL HALF / SELL REST / STOPLOSS / SQUARE OFF / CANCELLED. Channel: Telegram when
+SELL HALF / SELL REST / STOPLOSS / SQUARE OFF / CANCELLED for the put rule, and GET READY (range) / BUY /
+TARGET HIT / STOPLOSS / SQUARE OFF / CANCELLED for the expiry-day ORB (subject tagged "[expiry-day ORB]"). Channel: Telegram when
 `TA_TELEGRAM_BOT_TOKEN` and `TA_TELEGRAM_CHAT_ID` are in `.env` (bot from @BotFather; chat id from
 `options telegram-chatid`), else Gmail; `TA_OPTIONS_ALERTS=telegram|email|both` overrides.
 `options alert-test` sends a sample. At 12:00, if no BUY has been sent that day, a "No trade yet today" update is sent (entries still possible until 13:00; silent on holidays). The PC must be on and awake 09:14-15:30.
@@ -75,7 +108,7 @@ three messages: (1) trade plan for next week: swing BEST / BETTER / GOOD and val
 be entered (from a fresh Friday-close list, or earlier calls within 3% of the entry), each with entry, stop and
 target (no core: run `/trade-setup with core` or `-all` for it); (2) results: top 3 winners / losers per
 swing and value, and the record;
-(3) options: the week's put trades and live record, the call paper test, the data collected.
+(3) options: the week's trades from both live rules and each rule's live record.
 
 ## Trade record (to improve the rule)
 
@@ -83,62 +116,20 @@ Every trade given to the user (shown by /optiontrade or mailed) is saved in
 `~/.tradingagents/options/trades.json` with the levels given and the live NSE premium, settled after
 the close by replaying the day through the same engine, and can carry the user's feedback
 (`options feedback <id> "note" --took/--skipped`). `options review` shows each trade and the live win
-rate / profit factor next to the backtest. No rule change before 20 closed trades.
+rate / profit factor next to the backtest, separately for the put rule and the expiry-day ORB. No rule change
+before 20 closed trades of that rule.
 
-## Paper test: the call candidate (silent, from 1 Dec 2026)
+## Removed on 2 Dec 2026 (user's decision: keep only the two live rules)
 
-The best call (9 EMA crosses above the 20 EMA on a green 5-min candle, next candle breaks its high, CALL 1
-strike OTM, fill 10:00-13:00, VIX above its open, first crossover of the day, 20 / 60 premium-point stop,
-half at +2x, rest trailed on the 20 EMA) made 1.98 / 1.44 but 0.91 on 2025-26 with premiums 5% worse, so it
-is **not alerted**. `tradingagents/options/paper.py` tracks it silently: the watcher records the live NSE ask
-when its trigger breaks (vs the model price), and after the close each day is scored exactly as in the
-backtest (`~/.tradingagents/options/paper_calls.json`). After every session the day's paper result (or "no
-setup today") is sent on Telegram / Gmail, marked practice-only; at 20 closed trades (then every 10 more) the
-verdict too. `tradingagents options paper` shows it. It may go live only if the paper profit factor is >= 1.3
-and live entry prices average no more than 3% above the model.
-
-Also tested Nov 30 and not used: an expiry-day version (contract expiring today, OTM, 09:30-12:00) passed the
-stress test (1.40 / 1.26; stressed 1.24 / 1.10; ~25% winners) but was dropped by the user's rule: no
-expiry-day out-of-the-money calls. Calls only when VIX is below its 20-day median: 2025-26 PF 0.23-1.11.
-
-## Order-flow / OI data collection (no signals yet)
-
-More daily trades were checked (Nov 30): looser versions of the put rule and the call candidate together
-cover only 52% of days, and the extra trades on days the live rule does not fire lost in 2025-26 (profit
-factor 0.55-0.82). So no daily "filler" trade. Order-flow / OI ideas need intraday option-chain history,
-which is not available free, so `tradingagents/options/flow.py` collects it: the watcher starts a thread
-that saves the Nifty option chain every minute (+-15 strikes, nearest expiry, plus the next on expiry day:
-OI, change in OI, volume, IV, LTP, best bid / ask and sizes, total buy / sell quantity) to
-`~/.tradingagents/options/flow/` (parquet after the close, ~0.3 MB a day). Cost: one ~330 KB request a
-minute, on its own NSE session so it never delays an alert. `tradingagents options flow` shows the status.
-After 3-6 months: backtest OI / PCR / order-book-imbalance setups on it, under the same rules as the puts.
-
-## Claude live calls (/optiontrade-live, from Dec 2026): judgment, NOT backtested
-
-Run `/loop 5m /optiontrade-live` in market hours. Every 5 minutes Claude reads
-`tradingagents options live-snapshot` (Nifty and Sensex 1-/5-min candles, 9/21 EMA, session average,
-opening range, previous day's levels, candle patterns, fresh intraday supply/demand zones, India VIX,
-the Nifty option chain: OI walls, PCR, change in OI, IV and bid/ask near the money; Sensex premiums are
-model estimates) and answers TRADE, MANAGE or NO TRADE. A trade is recorded with
-`options claude-call` and sent on Telegram as "CLAUDE LIVE CALL: BUY ...".
-
-Same-minute alerts: Claude ARMS a setup (`options claude-arm`: contract, index trigger level, time
-limit, risk and target in premium points; Telegram "GET READY"), and `options claude-watch` (its own
-process, separate from the put-rule watcher) reads the live Nifty / Sensex print every 15 seconds and
-sends the BUY the moment the trigger trades, with NSE's live ask (Nifty) or the model price (Sensex);
-setups that never trigger are cancelled at their time limit. It also checks stops and targets every 30
-seconds. The user reviews after 20-30 closed calls: keep it, or go back to the tested put rule only.
-
-Fixed by the script, whatever Claude thinks: buying only; entries 10:00-13:00 (earlier and later
-entries lost in every test); the noon expiry rule; no out-of-the-money calls on the expiry-day
-contract; at most 3 calls a day, one open per index. Stops, targets and the 15:15 square-off are
-checked on every 1-minute bar and alerted ("CLAUDE LIVE CALL: SELL ..."), so the record is not
-selective. Record: `~/.tradingagents/options/claude_calls.json`; score: `options claude-review`
-(premium path modelled from the index and VIX, scaled to the entry premium; before charges).
-
-Why it is kept apart: an LLM reading a chart does not answer the same way twice, so there is nothing
-to backtest. The user chose to receive these as real suggestions from day one; treat them as
-unproven until about 20 calls have closed, and compare with the tested put rule (2.60 / 4.81).
+- **Call paper test** (9/20 EMA cross + confirm, OTM call): 1.98 / 1.44, but 0.91 on 2025-26 with premiums 5%
+  worse; it was tracked silently from 1 Dec and dropped before any trade closed. Also not used: an expiry-day
+  OTM call version (1.40 / 1.26, against the user's no-expiry-day-OTM-call rule); calls only when VIX is below
+  its 20-day median (2025-26 PF 0.23-1.11). More daily "filler" trades lost in 2025-26 (PF 0.55-0.82).
+- **Option-chain (OI / order-flow) data collection**: stopped after one day; OI ideas can't be backtested
+  without that history.
+- **Claude live calls (/optiontrade-live)**: Claude's own judgment every 5 minutes, not a backtested rule. A
+  candle-by-candle replay of its checklist: Jun-Nov 2026 323 trades, 36% won, PF 1.03 (+Rs 5.6k per lot;
+  Jun -19k, Sep -14k); the put rule over the same months: 43 trades, PF 1.97, +Rs 19.8k.
 
 ## What was tested and rejected (profit factor 2022-24 / 2025-26)
 
@@ -163,6 +154,10 @@ unproven until about 20 calls have closed, and compare with the tested put rule 
 | Stocks-in-Play 5-min ORB on stock options (Zarattini et al. 2024; top-1/3/5 F&O stocks by opening relative volume, stop 10% ATR, hold to close) | underlying 0.38-0.51 / 0.44-0.49; options 0.25-0.43 | Dropped (user chose index options only); 5-min bars cannot resolve the tiny stop |
 | "90% win rate" scalps: whole trade out at +2 to +10 pts, stop 20-40 | win 55-86%, never 90%; every version loses in at least one period (e.g. +5/-20: 0.58 / 1.22) | Costs eat small targets; one loss wipes out 4-8 wins. 90% win rates exist only in option SELLING (excluded: rare, huge losses) |
 | Supply / demand zones (Dec 1): CE at a fresh demand zone, PE at a fresh supply zone (base + range-expansion leg-out on the 5- or 15-min index chart, left by 2x its height, first return only, max 3 sessions old); touch vs confirmation-candle entry, live exit vs sell-at-opposite-zone, ATM/OTM, 10-13 vs 09:30-14:30, VIX up or not (64 variants a side) | CE best 0.94 / 1.01 (no variant profitable in both periods); PE best 15-min touch, OTM, live exit 1.97 / 1.72 | PE fails the 5% premium stress (1.03 / 0.76); calls have no edge. Index has no volume, so the zones lack the volume check that makes the stock version work (stocks: +0.28R, added as the `demand` swing setup) |
+| Stock Burner 9/21 EMA: cross on a candle of the same colour, retest of the 9 EMA, buy the retest candle's break, stop retest extreme / 21 EMA, 2R (Dec 2) | 0.92 / 0.84 (~400 trades a year) | Stressed 0.29 / 0.34; many small stop-outs |
+| Supply / demand re-test (Dec 2, after a DD Nifty video): limit at the fresh zone's proximal line, stop beyond distal, 2R; or a rejection candle at the zone (5- and 15-min) | limit 1.00 / 0.54; rejection 1.19 / 1.95 on 25 / 15 trades | Limit loses; rejection too few trades to trust |
+| VWAP + 9 EMA + exhaustion candle (Dec 2): fade a 2-3 ATR stretch from VWAP after a wide-range / long-wick candle once a 5-min close crosses back through the 9 EMA (target VWAP or 2R); or a trend pullback to the 9 EMA with a counter-trend wick (2R) | fade 0.31-0.43 / 0.24-1.02; pullback 1.31 / 1.01 | Fade loses; pullback stressed 0.58 / 0.49 |
+| ORB, all days (144 variants: range 5/15/30/60 min, touch or 5-min close, stop other side / middle / premium, target 1-3R or close) | best 1.48 / 1.37 | Stressed 0.89 / 0.93; the edge is only on expiry days (now live rule 2) |
 | 5-20 point stop on Sensex | lost in every test (5-30% winners) | Sensex premiums move ~3x Nifty's; scaled to 60 |
 | 2nd / 3rd signal on the same index | 0.66 / 1.39 | Choppy days |
 | Entries after 13:00 | 0.47 / 0.40 | Too little time left, theta |
