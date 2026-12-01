@@ -15,9 +15,9 @@ import json
 import os
 from datetime import date, datetime, time
 
+from tradingagents.options.data import INDICES
 
-BACKTEST = {"PUT": "win 41-53%, PF 2.60-4.81 (2022-24 / 2025-26)",          # docs/OPTIONS.md
-            "ORB": "win ~41%, PF 1.51-1.92 by year 2022-26"}
+BACKTEST = {"win%": (41, 53), "PF": (2.60, 4.81)}   # 2022-24 / 2025-26 (docs/OPTIONS.md)
 MIN_FOR_REVIEW = 20
 
 
@@ -47,22 +47,17 @@ def record(t, via: str) -> None:
     db = load()
     k = trade_id(t)
     r = db.get(k)
-    from tradingagents.options.live import contract
-    rule = getattr(t, "rule", "PUT")
     if r is None:
         r = db[k] = {
-            "id": k, "rule": rule, "date": t.signal_ts.date().isoformat(), "symbol": t.symbol,
-            "contract": contract(t) + (" (expiry-day ORB)" if rule == "ORB" and not t.strike else ""),
-            "expiry": str(t.expiry), "grade": t.grade if rule == "PUT" else "ORB", "trigger": t.trigger,
+            "id": k, "date": t.signal_ts.date().isoformat(), "symbol": t.symbol, "contract": f"{t.symbol} "
+            f"{t.strike:,.0f} {t.side}", "expiry": str(t.expiry), "grade": t.grade, "trigger": t.trigger,
             "idx_stop": t.idx_stop, "first_seen": datetime.now().isoformat(timespec="seconds"), "via": [],
             "state_seen": t.state, "outcome": None, "feedback": None}
     if via not in r["via"]:
         r["via"].append(via)
     if t.fill_ts and not r.get("entry"):            # keep the levels exactly as given at the BUY
         r.update({"entry": t.entry, "sl": t.sl, "target": t.target, "fill_ts": str(t.fill_ts),
-                  "price_source": t.source, "live_quote": t.quote or None, "contract": contract(t),
-                  "expiry": str(t.expiry), "trigger": t.trigger, "idx_stop": t.idx_stop,
-                  "idx_target": getattr(t, "idx_target", None)})
+                  "price_source": t.source, "live_quote": t.quote or None})
     save(db)
 
 
@@ -92,7 +87,7 @@ def settle(today: date | None = None) -> int:
         d = date.fromisoformat(ds)
         if d > today or (d == today and now.time() < time(15, 31)):
             continue
-        by_key = {trade_id(t): t for t in live.all_trades(d, now=datetime.combine(d, time(15, 31)), live_quote=False)}
+        by_key = {trade_id(t): t for t in live.evaluate(d, now=datetime.combine(d, time(15, 31)), live_quote=False)}
         for k, r in db.items():
             if r["date"] != ds or r.get("outcome") is not None:
                 continue
@@ -126,7 +121,7 @@ def review() -> str:
     if not rows:
         return "No option trades given yet."
     lines = ["| Id | Contract | Grade | Entry | SL | Target | Outcome | Result | You |", "|---|---|---|---|---|---|---|---|---|"]
-    closed: dict[str, list] = {"PUT": [], "ORB": []}
+    closed = []
     for r in rows:
         o = r.get("outcome") or {"status": "open / today"}
         res = f"{o['ret%']:+.1f}%" if o.get("status") == "closed" else "-"
@@ -137,19 +132,17 @@ def review() -> str:
         lines.append(f"| {r['id']} | {r['contract']} | {r.get('grade', '')} | {r.get('entry', '-')} | {r.get('sl', '-')} | "
                      f"{r.get('target', '-')} | {how} | {res} | {you} |")
         if o.get("status") == "closed":
-            closed.setdefault(r.get("rule", "PUT"), []).append(o)
-    lines.append("")
-    for rule, cl in closed.items():
-        name = "Put rule" if rule == "PUT" else "Expiry-day ORB"
-        if not cl:
-            lines.append(f"{name}: no closed trades yet.")
-            continue
-        wins = [o["ret%"] for o in cl if o["win"]]
-        losses = [o["ret%"] for o in cl if not o["win"]]
+            closed.append(o)
+    if closed:
+        wins = [o["ret%"] for o in closed if o["win"]]
+        losses = [o["ret%"] for o in closed if not o["win"]]
         pf = (sum(wins) / -sum(losses)) if losses and sum(losses) < 0 else float("inf")
-        lines.append(f"{name}: {len(cl)} closed | win {100 * len(wins) / len(cl):.0f}% | avg "
-                     f"{sum(o['ret%'] for o in cl) / len(cl):+.1f}% of premium | profit factor "
-                     f"{'n/a' if pf == float('inf') else f'{pf:.2f}'} (backtest: {BACKTEST.get(rule, '-')})"
-                     + (f". Too few to judge yet ({len(cl)} of {MIN_FOR_REVIEW}); no rule change."
-                        if len(cl) < MIN_FOR_REVIEW else ". Enough to judge: compare with the backtest."))
+        lines.append("")
+        lines.append(f"Closed: {len(closed)} | win {100 * len(wins) / len(closed):.0f}% | avg "
+                     f"{sum(o['ret%'] for o in closed) / len(closed):+.1f}% of premium | profit factor {pf:.2f} "
+                     f"(backtest: win {BACKTEST['win%'][0]}-{BACKTEST['win%'][1]}%, PF {BACKTEST['PF'][0]}-{BACKTEST['PF'][1]})")
+        if len(closed) < MIN_FOR_REVIEW:
+            lines.append(f"Too few to judge the rule yet ({len(closed)} of {MIN_FOR_REVIEW}); no rule change.")
+        else:
+            lines.append("Enough trades to judge: compare with the backtest before changing any rule.")
     return "\n".join(lines)

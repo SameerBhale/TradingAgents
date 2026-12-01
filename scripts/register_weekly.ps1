@@ -3,7 +3,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\register_weekly.ps1
 #
 # Creates TA-Weekly: Saturdays 10:00 (or as soon as the PC is on after that), no console window:
-#   tradingagents weekly  -> three messages: trade plan, swing & value results, options (put rule + expiry-day ORB).
+#   tradingagents weekly  -> three messages: trade plan, swing & value results, options (put rule).
 # Remove with:  Unregister-ScheduledTask -TaskName TA-Weekly -Confirm:$false
 
 $repo = Split-Path -Parent $PSScriptRoot

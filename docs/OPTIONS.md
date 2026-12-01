@@ -1,10 +1,10 @@
-# Intraday index option buying: research and the two live rules
+# Intraday index option buying: research and the live rule
 
 `tradingagents options ...` and `/optiontrade`. Separate from the swing / value / multibagger code.
-Buying only (no selling), intraday only, Nifty 50 and Sensex. Two rules are live (user's decision, 2 Dec 2026):
-the put rule below and the expiry-day ORB (next section). Nothing else is alerted.
+Buying only (no selling), intraday only, Nifty 50 and Sensex. Only the put rule below is live (user's
+decision, 2 Dec 2026). Nothing else is alerted.
 
-## Live rule 1: the put rule
+## The live rule: puts
 
 Signals on the index's own 5-minute chart; risk managed in option premium points.
 
@@ -53,42 +53,10 @@ NSE premium at every alert so the live record can confirm or reject the backtest
 Stop on the index's 21 EMA, ATM put, 10:00-12:00, one trade a day: 2.30 / 3.99. Replaced because the
 premium-point stop is tighter, easier to place as a broker order, and tested better.
 
-## Live rule 2: expiry-day opening-range breakout (ORB), from 2 Dec 2026
-
-`tradingagents/options/orb.py`; alerted by the same watcher, recorded in the same journal (rule "ORB").
-
-| Step | Rule |
-|---|---|
-| Day | Only on the index's own weekly **expiry day** (Nifty Tuesday, Sensex Thursday; holiday shifts from the exchange calendar). |
-| Range | High and low of 09:15-09:45 (1-minute index prints). GET READY alert at 09:45 with both levels. |
-| Entry | First **fresh** break of either side between 10:00 and 13:00 (the minute before was inside the range): above -> **ATM CALL**, below -> **ATM PUT**. A call is never out of the money on the expiring contract. Noon rule: the expiring contract before 12:00, the next expiry after 12:00. One minute breaking both sides = no trade. |
-| Stoploss | The other side of the range (index level). |
-| Target | 2x the risk in index points; else everything out at 15:15. A minute touching both counts as the stop. |
-| Frequency | One trade per index per expiry day (~85 a year for both indices). Runs alongside the put rule. |
-| Size | The stop is wide on expiry day: the premium can fall 70-90% before it hits, so the risk is most of the premium paid. Size it so the whole premium is within 1-2% of capital. |
-
-Backtest (1-minute bars Jan 2022 - Nov 2026, same pricing, slippage and charges as the put rule):
-
-| Year | 2022 | 2023 | 2024 | 2025 | 2026 |
-|---|---|---|---|---|---|
-| Trades | 45 | 44 | 83 | 93 | 85 |
-| Profit factor | 1.92 | 1.91 | 1.87 | 1.51 | 1.75 |
-
-~41% winners; the top 5 wins are only 11% of the gains (not a few lucky trades). Premiums 5% worse at entry
-and exit: 1.59 (2022-24) / 1.36 (2025-26). The same ORB on non-expiry days fails (1.23 / 1.11, stressed
-0.58 / 0.62), and so does every ORB variant over all days (best 1.48 / 1.37, stressed 0.89 / 0.93; grid of
-OR 5/15/30/60 min x touch / 5-min close x stop opposite / middle / premium x target 1R/2R/3R/close).
-
-**Honest caveat.** It was found by splitting a 144-variant ORB grid by day type, which flatters it; expiry-day
-option prices move fast and come from the model in the backtest. The live record (`options review`, judged at
-20 closed trades) must confirm it. Live check: `options replay <date>` reproduced the backtest's ORB trades
-on all 26 expiry days of Sep-Nov 2026.
-
 ## Alerts
 
 `options watch` (Task Scheduler, 09:14 weekdays) checks every 15 seconds (live NSE / BSE index prints merged into the forming minute, so triggers and stops alert within ~15 s; signals still use completed 5-min candles only) and sends GET READY / BUY /
-SELL HALF / SELL REST / STOPLOSS / SQUARE OFF / CANCELLED for the put rule, and GET READY (range) / BUY /
-TARGET HIT / STOPLOSS / SQUARE OFF / CANCELLED for the expiry-day ORB (subject tagged "[expiry-day ORB]"). Channel: Telegram when
+SELL HALF / SELL REST / STOPLOSS / SQUARE OFF / CANCELLED. Channel: Telegram when
 `TA_TELEGRAM_BOT_TOKEN` and `TA_TELEGRAM_CHAT_ID` are in `.env` (bot from @BotFather; chat id from
 `options telegram-chatid`), else Gmail; `TA_OPTIONS_ALERTS=telegram|email|both` overrides.
 `options alert-test` sends a sample. At 12:00, if no BUY has been sent that day, a "No trade yet today" update is sent (entries still possible until 13:00; silent on holidays). The PC must be on and awake 09:14-15:30.
@@ -108,7 +76,7 @@ three messages: (1) trade plan for next week: swing BEST / BETTER / GOOD and val
 be entered (from a fresh Friday-close list, or earlier calls within 3% of the entry), each with entry, stop and
 target (no core: run `/trade-setup with core` or `-all` for it); (2) results: top 3 winners / losers per
 swing and value, and the record;
-(3) options: the week's trades from both live rules and each rule's live record.
+(3) options: the week's put trades and the live record.
 
 ## Trade record (to improve the rule)
 
@@ -116,10 +84,16 @@ Every trade given to the user (shown by /optiontrade or mailed) is saved in
 `~/.tradingagents/options/trades.json` with the levels given and the live NSE premium, settled after
 the close by replaying the day through the same engine, and can carry the user's feedback
 (`options feedback <id> "note" --took/--skipped`). `options review` shows each trade and the live win
-rate / profit factor next to the backtest, separately for the put rule and the expiry-day ORB. No rule change
-before 20 closed trades of that rule.
+rate / profit factor next to the backtest. No rule change before 20 closed trades.
 
-## Removed on 2 Dec 2026 (user's decision: keep only the two live rules)
+## Removed on 2 Dec 2026 (user's decision: keep only the put rule)
+
+- **Expiry-day ORB** (live for part of 2 Dec, never alerted a trade): on each index's own expiry day, the
+  first fresh break of the 09:15-09:45 range 10:00-13:00, ATM CE / PE, stop the other side, target 2R, out
+  15:15. Backtest 2022-Nov 2026: PF 1.92 / 1.91 / 1.87 / 1.51 / 1.75 by year, premiums 5% worse 1.59 / 1.36,
+  ~41% winners; calls 2.29 / 1.13 (stressed 0.95 in 2025-26), puts 1.65 / 2.15. Found by splitting a wider ORB
+  grid by day type. Removed by the user: the wide stop means a losing trade costs most of the premium
+  (e.g. 26 Nov 2026: -88%), and tighter premium stops tested worse.
 
 - **Call paper test** (9/20 EMA cross + confirm, OTM call): 1.98 / 1.44, but 0.91 on 2025-26 with premiums 5%
   worse; it was tracked silently from 1 Dec and dropped before any trade closed. Also not used: an expiry-day
@@ -157,8 +131,8 @@ before 20 closed trades of that rule.
 | Stock Burner 9/21 EMA: cross on a candle of the same colour, retest of the 9 EMA, buy the retest candle's break, stop retest extreme / 21 EMA, 2R (Dec 2) | 0.92 / 0.84 (~400 trades a year) | Stressed 0.29 / 0.34; many small stop-outs |
 | Supply / demand re-test (Dec 2, after a DD Nifty video): limit at the fresh zone's proximal line, stop beyond distal, 2R; or a rejection candle at the zone (5- and 15-min) | limit 1.00 / 0.54; rejection 1.19 / 1.95 on 25 / 15 trades | Limit loses; rejection too few trades to trust |
 | VWAP + 9 EMA + exhaustion candle (Dec 2): fade a 2-3 ATR stretch from VWAP after a wide-range / long-wick candle once a 5-min close crosses back through the 9 EMA (target VWAP or 2R); or a trend pullback to the 9 EMA with a counter-trend wick (2R) | fade 0.31-0.43 / 0.24-1.02; pullback 1.31 / 1.01 | Fade loses; pullback stressed 0.58 / 0.49 |
-| ORB, all days (144 variants: range 5/15/30/60 min, touch or 5-min close, stop other side / middle / premium, target 1-3R or close) | best 1.48 / 1.37 | Stressed 0.89 / 0.93; the edge is only on expiry days (now live rule 2) |
-| Calls, 4th re-test (Dec 2, 1-min, index or 20/60 premium stop, 2R): (A) sweep under yesterday's low + 5-min close back above; (B) same at the 09:15-09:30 low; (C) gap-down day, first close back above the session average with 9 > 21 EMA; (D) daily uptrend, dip under the session average then a green close back above; (E) NR7 day, break of yesterday's high | A 1.33 / 1.09; B 0.54-0.81; C 2.33 / 0.58; D 0.51-0.76; E 0.27-0.96 | None passes both periods; all fail the 5% premium stress (A 0.68 / 0.53, C 1.08 / 0.34). Calls stay limited to the expiry-day ORB's upside breaks |
+| ORB, all days (144 variants: range 5/15/30/60 min, touch or 5-min close, stop other side / middle / premium, target 1-3R or close) | best 1.48 / 1.37 | Stressed 0.89 / 0.93; the edge is only on expiry days (see Removed above) |
+| Calls, 4th re-test (Dec 2, 1-min, index or 20/60 premium stop, 2R): (A) sweep under yesterday's low + 5-min close back above; (B) same at the 09:15-09:30 low; (C) gap-down day, first close back above the session average with 9 > 21 EMA; (D) daily uptrend, dip under the session average then a green close back above; (E) NR7 day, break of yesterday's high | A 1.33 / 1.09; B 0.54-0.81; C 2.33 / 0.58; D 0.51-0.76; E 0.27-0.96 | None passes both periods; all fail the 5% premium stress (A 0.68 / 0.53, C 1.08 / 0.34) |
 | 5-20 point stop on Sensex | lost in every test (5-30% winners) | Sensex premiums move ~3x Nifty's; scaled to 60 |
 | 2nd / 3rd signal on the same index | 0.66 / 1.39 | Choppy days |
 | Entries after 13:00 | 0.47 / 0.40 | Too little time left, theta |

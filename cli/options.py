@@ -1,5 +1,5 @@
-"""`tradingagents options ...`: intraday index option BUYING (Nifty, Sensex): the put rule and the expiry-day ORB,
-with live Telegram / Gmail alerts."""
+"""`tradingagents options ...`: intraday index option BUYING (Nifty, Sensex): the backtested put rule, with live
+Telegram / Gmail alerts."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ def _headless_log(name: str) -> None:
                         force=True)
 
 
-app = typer.Typer(help="Intraday index option buying: the backtested put rule and expiry-day ORB, live alerts, replay, backtest.",
+app = typer.Typer(help="Intraday index option buying: the backtested put rule, live alerts, replay, backtest.",
                   no_args_is_help=True)
 
 
