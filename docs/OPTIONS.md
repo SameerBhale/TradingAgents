@@ -113,6 +113,33 @@ OI, change in OI, volume, IV, LTP, best bid / ask and sizes, total buy / sell qu
 minute, on its own NSE session so it never delays an alert. `tradingagents options flow` shows the status.
 After 3-6 months: backtest OI / PCR / order-book-imbalance setups on it, under the same rules as the puts.
 
+## Claude live calls (/optiontrade-live, from Dec 2026): judgment, NOT backtested
+
+Run `/loop 5m /optiontrade-live` in market hours. Every 5 minutes Claude reads
+`tradingagents options live-snapshot` (Nifty and Sensex 1-/5-min candles, 9/21 EMA, session average,
+opening range, previous day's levels, candle patterns, fresh intraday supply/demand zones, India VIX,
+the Nifty option chain: OI walls, PCR, change in OI, IV and bid/ask near the money; Sensex premiums are
+model estimates) and answers TRADE, MANAGE or NO TRADE. A trade is recorded with
+`options claude-call` and sent on Telegram as "CLAUDE LIVE CALL: BUY ...".
+
+Same-minute alerts: Claude ARMS a setup (`options claude-arm`: contract, index trigger level, time
+limit, risk and target in premium points; Telegram "GET READY"), and `options claude-watch` (its own
+process, separate from the put-rule watcher) reads the live Nifty / Sensex print every 15 seconds and
+sends the BUY the moment the trigger trades, with NSE's live ask (Nifty) or the model price (Sensex);
+setups that never trigger are cancelled at their time limit. It also checks stops and targets every 30
+seconds. The user reviews after 20-30 closed calls: keep it, or go back to the tested put rule only.
+
+Fixed by the script, whatever Claude thinks: buying only; entries 10:00-13:00 (earlier and later
+entries lost in every test); the noon expiry rule; no out-of-the-money calls on the expiry-day
+contract; at most 3 calls a day, one open per index. Stops, targets and the 15:15 square-off are
+checked on every 1-minute bar and alerted ("CLAUDE LIVE CALL: SELL ..."), so the record is not
+selective. Record: `~/.tradingagents/options/claude_calls.json`; score: `options claude-review`
+(premium path modelled from the index and VIX, scaled to the entry premium; before charges).
+
+Why it is kept apart: an LLM reading a chart does not answer the same way twice, so there is nothing
+to backtest. The user chose to receive these as real suggestions from day one; treat them as
+unproven until about 20 calls have closed, and compare with the tested put rule (2.60 / 4.81).
+
 ## What was tested and rejected (profit factor 2022-24 / 2025-26)
 
 | Setup (as published or as the user wrote it) | Result | Why rejected |

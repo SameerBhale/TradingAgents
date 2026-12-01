@@ -203,3 +203,102 @@ def bot(status: bool = typer.Option(False, "--status", help="Print the reply to 
         print(tbot.status_text("hi"))
         return
     tbot.run()
+
+
+# ---------------------------------------------------------------- /optiontrade-live (Claude's own calls)
+@app.command("live-snapshot")
+def live_snapshot(at: str = typer.Option("", "--at", help="Replay a past minute: 'YYYY-MM-DD HH:MM'")):
+    """Market snapshot for /optiontrade-live: Nifty/Sensex candles, trend, zones, VIX, Nifty option chain,
+    the noon-rule contract, the tested put rule's state and Claude's open calls (auto stop/target exits)."""
+    from tradingagents.options import claude_live
+
+    print(claude_live.snapshot(datetime.strptime(at, "%Y-%m-%d %H:%M") if at else None))
+
+
+@app.command("claude-call")
+def claude_call(
+    symbol: str = typer.Argument(..., help="NIFTY or SENSEX"),
+    side: str = typer.Argument(..., help="CE or PE"),
+    strike: float = typer.Argument(...),
+    expiry: str = typer.Option(..., "--expiry", help="YYYY-MM-DD (must be the one the noon rule allows)"),
+    entry: float = typer.Option(..., "--entry", help="Premium to pay"),
+    stop: float = typer.Option(..., "--stop", help="Premium stoploss"),
+    target: float = typer.Option(..., "--target", help="Premium target (half)"),
+    why: str = typer.Option(..., "--why", help="One line: why this trade, now"),
+    no_send: bool = typer.Option(False, "--no-send", help="Record only, no Telegram"),
+):
+    """Record and alert a CLAUDE LIVE CALL (judgment, not backtested). Refused if it breaks a fixed rule."""
+    from tradingagents.options import claude_live
+
+    try:
+        c = claude_live.new_call(symbol.upper(), side.upper(), strike, date.fromisoformat(expiry), entry, stop,
+                                 target, why, send=not no_send)
+    except ValueError as exc:
+        print(f"REFUSED: {exc}")
+        raise typer.Exit(1)
+    print(claude_live.card(c))
+
+
+@app.command("claude-exit")
+def claude_exit(
+    call_id: str = typer.Argument(..., help="The call id, e.g. CL-20261202-1035-NIFTY"),
+    price: float = typer.Option(..., "--price", help="Premium now"),
+    why: str = typer.Option("", "--why", help="Why exit early"),
+    no_send: bool = typer.Option(False, "--no-send"),
+):
+    """Close a Claude live call early (stop / target / 15:15 exits happen automatically)."""
+    from tradingagents.options import claude_live
+
+    try:
+        c = claude_live.close_call(call_id, price, "early exit", why, send=not no_send)
+    except ValueError as exc:
+        print(f"REFUSED: {exc}")
+        raise typer.Exit(1)
+    print(claude_live.card(c, "SELL"))
+
+
+@app.command("claude-review")
+def claude_review():
+    """Every Claude live call and how it ended, with win rate and profit factor."""
+    from tradingagents.options import claude_live
+
+    claude_live.auto_exits()
+    print(claude_live.review())
+
+
+@app.command("claude-arm")
+def claude_arm(
+    symbol: str = typer.Argument(..., help="NIFTY or SENSEX"),
+    side: str = typer.Argument(..., help="CE or PE"),
+    strike: float = typer.Argument(...),
+    expiry: str = typer.Option(..., "--expiry", help="YYYY-MM-DD (the one the noon rule allows)"),
+    trigger: float = typer.Option(..., "--trigger", help="INDEX level: CE fires at or above it, PE at or below"),
+    until: str = typer.Option("13:00", "--until", help="HH:MM: cancel if not triggered by then"),
+    stop_pts: float = typer.Option(..., "--stop-pts", help="Premium stoploss, points below the fill"),
+    target_pts: float = typer.Option(..., "--target-pts", help="Premium target for half, points above the fill"),
+    why: str = typer.Option(..., "--why"),
+    no_send: bool = typer.Option(False, "--no-send"),
+):
+    """Arm a Claude setup: GET READY now, BUY alert the same minute the index trades through the trigger
+    (needs `options claude-watch` running)."""
+    from tradingagents.options import claude_live
+
+    try:
+        c = claude_live.arm(symbol.upper(), side.upper(), strike, date.fromisoformat(expiry), trigger,
+                            datetime.strptime(until, "%H:%M").time(), stop_pts, target_pts, why, send=not no_send)
+    except ValueError as exc:
+        print(f"REFUSED: {exc}")
+        raise typer.Exit(1)
+    print(f"ARMED {c['id']}: {claude_live.contract_name(c)} if {c['symbol']} "
+          f"{'>=' if c['side'] == 'CE' else '<='} {c['trigger']:,.1f} until {c['valid_until']}"
+          + ("" if claude_live.watcher_alive() else "  (claude-watch is NOT running: start it)"))
+
+
+@app.command("claude-watch")
+def claude_watch(every: int = typer.Option(15, "--every", help="Seconds between checks")):
+    """Same-minute alerts for Claude's armed setups, and stop / target / 15:15 checks on its open calls.
+    Runs until 15:30. Separate from `options watch` (the tested put rule)."""
+    _headless_log("claude_watch")
+    from tradingagents.options import claude_live
+
+    claude_live.watch(every)
