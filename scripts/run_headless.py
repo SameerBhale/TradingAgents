@@ -17,6 +17,11 @@ fh = open(os.path.join(log_dir, f"{name}.log"), "a", encoding="utf-8", buffering
 sys.stdout = sys.stdout or fh
 sys.stderr = sys.stderr or fh
 
+import logging  # noqa: E402
+
+logging.basicConfig(stream=fh, level=logging.WARNING, format="%(asctime)s %(levelname)s %(message)s",
+                    datefmt="%Y-%m-%d %H:%M:%S")
+
 repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.chdir(repo)
 sys.path.insert(0, repo)

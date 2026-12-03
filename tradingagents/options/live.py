@@ -103,7 +103,9 @@ def history_5m(symbol: str, d: date) -> pd.DataFrame:
     k = (symbol, d)
     if k not in _hist_cache:
         df = bars(INDICES[symbol]["key"], d - timedelta(days=20), d - timedelta(days=1))
-        _hist_cache[k] = df[["open", "high", "low", "close"]] if len(df) else df
+        if not len(df):
+            return df          # a failed fetch (e.g. no internet at 09:14) must not stick for the whole day
+        _hist_cache[k] = df[["open", "high", "low", "close"]]
     return _hist_cache[k]
 
 
@@ -585,6 +587,7 @@ def _noon_update(d: date, now: datetime, st: dict, send: bool) -> str | None:
 
 def watch(every_sec: int = 15, send: bool = True) -> None:
     """Run 09:15-15:30 (Task Scheduler starts it at 09:14), checking every `every_sec` seconds."""
+    gap_start: datetime | None = None
     while True:
         now = datetime.now()
         try:
@@ -606,7 +609,41 @@ def watch(every_sec: int = 15, send: bool = True) -> None:
                     print(m.splitlines()[0], flush=True)
             except Exception as exc:          # a data hiccup must not kill the day's watcher
                 logger.warning("cycle failed: %s", exc)
+            try:                              # second rule: NIFTY 15-min pullback put (own module and state)
+                from tradingagents.options import pullback15
+                for m in pullback15.cycle(send):
+                    print(m.splitlines()[0], flush=True)
+            except Exception as exc:
+                logger.warning("pullback15 cycle failed: %s", exc)
+            gap_start = _gap_notice(gap_start, send)
         _time.sleep(every_sec)
+
+
+GAP_NOTICE_SEC = 60
+
+
+def _gap_notice(gap_start: datetime | None, send: bool) -> datetime | None:
+    """Track internet drops: once the connection is back after a gap of a minute or more, send one message
+    saying when alerts were paused, so a setup in that window is not silently missed."""
+    from tradingagents.options import data
+    if data.offline_since is not None:
+        return gap_start or data.offline_since
+    if gap_start is None:
+        return None
+    back = datetime.now()
+    if (back - gap_start).total_seconds() >= GAP_NOTICE_SEC:
+        subject = f"[Option] NO INTERNET {gap_start:%H:%M}-{back:%H:%M}: alerts were paused"
+        body = (f"The watcher could not reach the market data from {gap_start:%H:%M} to {back:%H:%M}. "
+                "It is running again. A setup that came up in that window is sent now, late: check the "
+                "chart before acting on it.")
+        print(subject, flush=True)
+        if send:
+            try:
+                from tradingagents.options.notify import send as notify
+                notify(subject, body)
+            except Exception as exc:
+                logger.warning("gap notice failed: %s", exc)
+    return None
 
 
 def now_text() -> str:

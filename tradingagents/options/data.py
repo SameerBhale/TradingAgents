@@ -42,12 +42,21 @@ def _cache_dir() -> str:
     return base
 
 
+# When the last Upstox request could not connect at all (no internet), else None. The watcher uses it to
+# tell the user that alerts were paused for a while.
+offline_since: datetime | None = None
+
+
 def _get(url: str, retries: int = 4) -> list:
+    global offline_since
     for attempt in range(retries):
         try:
             r = requests.get(url, headers=_HEADERS, timeout=30)
+            offline_since = None
         except requests.RequestException as exc:
             logger.warning("upstox fetch failed (%s); retry %d", type(exc).__name__, attempt + 1)
+            if attempt == retries - 1:
+                offline_since = offline_since or datetime.now()
             time.sleep(2 * (attempt + 1))
             continue
         if r.status_code == 429:

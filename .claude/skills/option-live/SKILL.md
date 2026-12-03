@@ -7,6 +7,8 @@ description: >-
   or went straight to stoploss. Separate from /optiontrade (the put rule). Use only when the user
   types /option-live or asks for "option live", "live option trade today", "option-live stats".
 argument-hint: "[tick | stats]"
+model: claude-opus-5-5
+effort: high
 ---
 
 # option-live
