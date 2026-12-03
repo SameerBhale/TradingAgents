@@ -428,7 +428,8 @@ def card(t: Trade) -> str:
     hi = _round(t.entry + max(2.0, 0.03 * t.entry))
     exp_txt = f"{t.expiry:%d %b}" + (" (expires TODAY)" if t.expiry == t.signal_ts.date() else "")
     head = "GET READY" if t.state == "ARMED" else "BUY"
-    lines = [f"**{head}: {contract(t)}**  (expiry {exp_txt}, 1 strike OTM)  [{t.grade}]"]
+    lines = [f"**{head}: {contract(t)}**  (expiry {exp_txt}, 1 strike OTM)",
+             f"Setup: **{SETUP_LABEL}** - the main put rule (strongest backtest: PF 2.6 / 4.8)."]
     if t.state == "ARMED":
         lines.append(f"Add to watchlist now: **{t.symbol} {t.expiry:%d %b} {t.strike:.0f} {t.side}** "
                      f"(search \"{t.symbol} {t.strike:.0f} {t.side}\" and pick the {t.expiry:%d %b} expiry)")
@@ -445,7 +446,7 @@ def card(t: Trade) -> str:
     lines.append(f"Target: **{t.target:.2f}+**  (sell half at {t.target:.2f}; hold the rest while the fall continues)")
     vnow, vopen = t.vix or (float("nan"), float("nan"))
     if t.grade == "BEST":
-        lines.append(f"Grade BEST: {t.symbol} moved more in the last 5 days ({t.rv5:.1f}% vol) than India VIX "
+        lines.append(f"Bonus: {t.symbol} moved more in the last 5 days ({t.rv5:.1f}% vol) than India VIX "
                      f"prices in: options are cheap.")
     confirm = "a break below {:,.2f} will confirm it" if t.state == "ARMED" else "the break below {:,.2f} confirmed it"
     lines.append(f"Why: {t.symbol} 5-min chart turned down (9 EMA below 21 EMA, price below VWAP); "
@@ -471,6 +472,8 @@ def card(t: Trade) -> str:
             lines.append(f"- {pd.Timestamp(ts):%H:%M} {txt}")
     return "\n".join(lines)
 
+
+SETUP_LABEL = "BEST SETUP"   # Telegram tag for the main put rule; pullback15 alerts say "OK SETUP"
 
 EVENT_SUBJECT = {"armed": "GET READY", "entry": "BUY", "half": "SELL HALF", "stop": "STOPLOSS",
                  "trail": "SELL REST", "squareoff": "SQUARE OFF", "cancel": "CANCELLED"}
@@ -527,7 +530,7 @@ def cycle(send: bool = True) -> list[str]:
             ev_id = f"{t.key()}:{k}"
             if ev_id in st["sent"]:
                 continue
-            subject = f"[Option] {EVENT_SUBJECT.get(k, k)}: {contract(t)}" + \
+            subject = f"[Option] {SETUP_LABEL} | {EVENT_SUBJECT.get(k, k)}: {contract(t)}" + \
                 (f" ({t.expiry:%d %b} expiry)" if t.expiry else "")
             if k == "entry":
                 subject += f" @ {t.entry:.2f}, SL {t.sl:.2f}, T {t.target:.2f}"

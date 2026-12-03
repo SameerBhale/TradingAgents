@@ -35,6 +35,8 @@ WINDOW = (time(10, 0), time(13, 0))
 EXIT_AT = time(15, 0)
 HALF_R, TARGET_R = 1.0, 3.0
 NAME = "NIFTY 15-MIN PULLBACK PUT"
+SETUP_LABEL = "OK SETUP"   # Telegram tag: weaker than the main put rule ("BEST SETUP" in live.py)
+_SETUP_LINE = "Setup: OK SETUP - second put rule, thinner edge than the main put rule. Smaller size or skip if unsure.\n"
 _DIR = os.path.join(os.path.expanduser("~"), ".tradingagents", "options")
 
 
@@ -153,6 +155,14 @@ def _premium(strike: float, at: datetime) -> tuple[str, float | None]:
 
 
 def _message(t: dict, kind: str) -> tuple[str, str]:
+    subject, body = _message_text(t, kind)
+    subject = subject.replace("[Option] ", f"[Option] {SETUP_LABEL} | ", 1)
+    if kind in ("armed", "entry"):
+        body = _SETUP_LINE + body
+    return subject, body
+
+
+def _message_text(t: dict, kind: str) -> tuple[str, str]:
     if kind == "armed":
         strike = round(t["trigger"] / STEP) * STEP
         return (f"[Option] GET READY: NIFTY {strike:g} PE ({NAME})",
