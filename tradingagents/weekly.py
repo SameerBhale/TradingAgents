@@ -230,8 +230,8 @@ def send(dry_run: bool = False, today: date | None = None) -> list[tuple[str, st
     today = today or date.today()
     mon, _ = _week(today)
     msgs = []
-    for title, fn in (("Trade plan for next week", plan_text), ("Results: swing & value", results_text),
-                      ("Options", options_text)):
+    # Options removed from the weekly message on 2026-12-04 at the user's request (no option alerts).
+    for title, fn in (("Trade plan for next week", plan_text), ("Results: swing & value", results_text)):
         try:
             body = fn(today)
         except Exception as exc:                    # one part failing must not block the others
