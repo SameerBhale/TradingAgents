@@ -182,6 +182,52 @@ def list_(
 
 
 @app.command()
+def risk(
+    add: list[str] = typer.Option(None, "--add", help="A stock you plan to buy, to see how it fits (repeatable)"),
+    amount: float = typer.Option(0, "--amount", help="Rupees you plan to put in each --add stock (default: the average open position)"),
+):
+    """How much of your open book is one bet: correlation, each stock's share of the risk, 1-day VaR."""
+    from tradingagents.dataflows.vendors.yahoo.bulk import download_daily
+    from tradingagents.portfolio_risk import HIGH_CORR, portfolio_risk
+
+    j = Journal.load()
+    qty: dict[str, int] = {}
+    for t in j.open_trades():
+        qty[t.symbol] = qty.get(t.symbol, 0) + t.qty
+    planned = [_symbol(s) for s in (add or [])]
+    syms = list(dict.fromkeys([*qty, *planned]))
+    if len(syms) < 2:
+        console.print("Needs two or more stocks: open positions in the journal, or add planned buys with --add SYM.")
+        return
+    data = download_daily(syms, period="1y")
+    closes = {s: d["Close"] for s, d in data.items() if not d.empty}
+    value = {s: q * float(closes[s].iloc[-1]) for s, q in qty.items() if s in closes}
+    each = amount or (sum(value.values()) / len(value) if value else 100000.0)
+    for s in planned:
+        value[s] = value.get(s, 0) + each
+    r = portfolio_risk(closes, value)
+    if "error" in r:
+        console.print(f"[yellow]{r['error']}.[/yellow]" + (f" No prices: {', '.join(r['missing'])}" if r["missing"] else ""))
+        return
+    tb = Table(title=f"Open book risk ({r['sessions']} sessions)")
+    for col in ("Stock", "Weight", "Share of risk"):
+        tb.add_column(col, justify="left" if col == "Stock" else "right")
+    for h in r["holdings"]:
+        tag = " (planned)" if h["symbol"] in planned and h["symbol"] not in qty else ""
+        tb.add_row(h["symbol"].removesuffix(".NS") + tag, f"{h['weight_pct']}%", f"{h['risk_share_pct']}%")
+    console.print(tb)
+    n = len(r["holdings"])
+    console.print(f"{n} stocks act like {r['effective_by_risk']} independent ones by risk "
+                  f"({r['effective_by_weight']} by money). Book volatility {r['volatility_pct']}%/yr; "
+                  f"a bad day (1 in 20) loses {r['var95_pct']}%, the average of those days {r['shortfall95_pct']}%.")
+    for a, b, c in r["high_pairs"]:
+        console.print(f"[yellow]{a.removesuffix('.NS')} and {b.removesuffix('.NS')} move together "
+                      f"(correlation {c:+.2f} >= {HIGH_CORR}): close to one position, not two.[/yellow]")
+    if r["missing"]:
+        console.print(f"No prices for {', '.join(r['missing'])}; left out.")
+
+
+@app.command()
 def stats(live: bool = typer.Option(True, "--live/--no-live", help="Value open positions at the latest price")):
     """Your results: P&L, win rate, average R, charges, capital used and free."""
     j = Journal.load()
