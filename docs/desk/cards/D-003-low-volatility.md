@@ -1,6 +1,7 @@
 # D-003 Low volatility, liquid NSE stocks
 
-Status: R passed (card written 2026-12-16, before any run)
+Status: RETIRED at V6 (2026-12-16): hold-out PF 0.86, -1.5%/yr vs Nifty -1.5%/yr (development: PF 5.31, 17.6%/yr)  
+Card written before any run: R passed
 Instruments: the 200 most liquid NSE stocks at each rebalance (as D-002). Daily closes.
 
 ## Hypothesis and evidence

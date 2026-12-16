@@ -20,6 +20,7 @@ MIN_PRICE = 50.0
 LIQ_DAYS = 126
 UNIVERSE = 200
 MIN_HISTORY = 500
+NOT_STOCKS = {"LIQUIDBEES.NS"}   # ETFs that slipped into the stock cache (found 2026-12-16)
 
 
 @dataclass
@@ -47,6 +48,7 @@ def research_cache() -> str:
 
 
 def panel_from_frames(frames: dict[str, pd.DataFrame]) -> Panel:
+    frames = {s: f for s, f in frames.items() if s not in NOT_STOCKS}
     nifty = frames[NIFTY]["Close"].astype(float)
     idx = nifty.index
     close = pd.DataFrame({s: f["Close"] for s, f in frames.items() if s != NIFTY and len(f)}).reindex(idx)
@@ -229,3 +231,37 @@ def residual_momentum(p, start, end, cost, formation: int = 12, hold: int = 20):
 
 def low_volatility(p, start, end, cost, lookback: int = 250, hold: int = 20):
     return monthly_portfolio(p, start, end, cost, lambda q, i: low_vol_pick(q, i, lookback, hold))
+
+
+# ---------------------------------------------------------------- live: what a passed card says to do now
+
+PICKERS = {"D-002": residual_momentum_pick, "D-003": low_vol_pick}
+
+
+def live_plan(card_id: str, p: Panel, params: dict) -> dict:
+    """The card's instruction on the panel's last session. Portfolio cards: the list formed at the latest
+    month-end close (bought at the next session's close). Turn of month: the next window's dates."""
+    idx = p.close.index
+    if card_id in PICKERS:
+        ends = _month_ends(idx)
+        e = ends[-1] if len(ends) else len(idx) - 1
+        return {"kind": "portfolio", "formed_on": str(idx[e].date()), "hold": PICKERS[card_id](p, e, **params)}
+    if card_id == "D-001":
+        return {"kind": "calendar", "rule": f"hold Nifty (NIFTYBEES) for the last {params['enter_days']} sessions "
+                f"of each month and the first {params['exit_days']} of the next"}
+    return {"kind": "none"}
+
+
+def fresh_panel() -> Panel:
+    """The latest settled session for the scanner's stock universe plus the Nifty (Upstox -> Yahoo -> NSE)."""
+    from tradingagents.dataflows import india
+    from tradingagents.scanner import data
+
+    settled = india.last_settled_session() if hasattr(india, "last_settled_session") else None
+    if settled is None:
+        from datetime import date as _d
+        settled = _d.today()
+        while not india.is_trading_day(settled):
+            settled = india.previous_trading_day(settled)
+    frames, _ = data.fetch_prices(data.stock_universe(), settled, nifty=True)
+    return panel_from_frames(frames)

@@ -1,6 +1,7 @@
 # D-001 Turn of the month, Nifty
 
-Status: R passed (card written 2026-12-16, before any run)
+Status: RETIRED at V1 (2026-12-16): 95 trades < 100; PF 1.29, 2.2%/yr vs Nifty 14.1%/yr  
+Card written before any run: R passed
 Instrument: NIFTY 50 (traded as NIFTYBEES ETF). Daily closes.
 
 ## Hypothesis and evidence

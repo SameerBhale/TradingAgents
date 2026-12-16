@@ -1,6 +1,7 @@
 # D-004 The Nifty/Sensex intraday put rule (options)
 
-Status: R passed with a warning (card written 2026-12-16)
+Status: PAPER INCUBATION from 2026-12-17 (V1, V3, V5 passed 2026-12-16; no hold-out possible)  
+Card written before any run: R passed with a warning
 Instruments: NIFTY and SENSEX weekly index options, bought only. 1-minute index bars from 2022,
 premiums modelled from India VIX (tradingagents/options/backtest.py).
 

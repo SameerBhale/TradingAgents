@@ -14,7 +14,10 @@ TRIES = 300            # option research tries on record (docs/OPTIONS.md), a co
 RISK = 0.02            # each trade risks 2% of the account (the bot's 1-2% rule, upper end)
 
 
-def put_rule_trades(slip_factor: float = 1.0) -> pd.DataFrame:
+INCUBATION_START = "2026-12-17"     # first session after the card's validation: forward paper from here
+
+
+def put_rule_trades(slip_factor: float = 1.0, start=None) -> pd.DataFrame:
     """The live put rule's trade list, as `tradingagents options backtest` builds it."""
     from tradingagents.options import backtest as bt
     from tradingagents.options import live
@@ -22,10 +25,13 @@ def put_rule_trades(slip_factor: float = 1.0) -> pd.DataFrame:
     old = bt.SLIP
     bt.SLIP = old * slip_factor
     try:
-        parts = [bt.run(symbols=[s], setups=[live.SETUP], v=live.rule_for(s)) for s in live.SYMBOLS]
+        parts = [bt.run(symbols=[s], setups=[live.SETUP], v=live.rule_for(s), start=start) for s in live.SYMBOLS]
     finally:
         bt.SLIP = old
-    tr = pd.concat([p for p in parts if len(p)], ignore_index=True)
+    parts = [p for p in parts if len(p)]
+    if not parts:
+        return pd.DataFrame()
+    tr = pd.concat(parts, ignore_index=True)
     tr = tr[tr["side"].isin(live.SIDES)].copy()
     tr["symord"] = tr["symbol"].map({s: i for i, s in enumerate(live.SYMBOLS)})
     keep, busy, cnt = [], None, {}
@@ -71,7 +77,7 @@ def validate(log=print) -> str:
         cost_ok = ss["pf"] >= S.MIN_PROFIT_FACTOR_STRESSED
         mc = M.monte_carlo_trades(tr["r"], RISK)
         mc_ok = mc["ruined_share"] <= S.MC_MAX_RUINED_SHARE and mc["dd_p95"] <= S.MC_MAX_DD_P95
-        parts = np.array_split(tr, S.BLOCKS)
+        parts = [tr.iloc[ix] for ix in np.array_split(np.arange(len(tr)), S.BLOCKS)]
         blocks = [{"from": str(b["date"].min()), "to": str(b["date"].max()), "trades": len(b),
                    "pf": round(M.profit_factor(b["ret"]), 3)} for b in parts]
         blk_ok = sum(b["pf"] > 1 for b in blocks) >= S.MIN_PROFITABLE_BLOCKS
@@ -94,3 +100,24 @@ def validate(log=print) -> str:
     led.data["status"] = status
     led.save()
     return status
+
+
+def paper(log=print) -> dict:
+    """Forward paper record since INCUBATION_START: the rule replayed on each finished session (model premiums)."""
+    from datetime import date
+
+    led = Ledger(CARD)
+    if not led.data["status"].startswith("incubation"):
+        return {"status": led.data["status"]}
+    start = date.fromisoformat(INCUBATION_START)
+    tr = put_rule_trades(start=start) if date.today() >= start else pd.DataFrame()
+    out = {"status": led.data["status"], "since": INCUBATION_START, "trades": len(tr),
+           "weeks": max((date.today() - start).days // 7, 0)}
+    if len(tr):
+        out.update({"pf": round(M.profit_factor(tr["ret"]), 3), "win_pct": round(tr["win"].mean() * 100, 1),
+                    "avg_r": round(float(tr["r"].mean()), 3), "sum_r": round(float(tr["r"].sum()), 2),
+                    "last": tr.tail(5)[["date", "symbol", "side", "strike", "r"]].to_dict("records")})
+    ready = out["trades"] >= S.INCUBATION_MIN_TRADES and out["weeks"] >= S.INCUBATION_MIN_WEEKS
+    out["verdict"] = ("ready for a verdict" if ready else
+                      f"collecting: needs {S.INCUBATION_MIN_TRADES} trades and {S.INCUBATION_MIN_WEEKS} weeks")
+    return out

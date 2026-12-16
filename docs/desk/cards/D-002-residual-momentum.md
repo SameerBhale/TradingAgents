@@ -1,6 +1,7 @@
 # D-002 Residual momentum, liquid NSE stocks
 
-Status: R passed (card written 2026-12-16, before any run)
+Status: RETIRED at V6 (2026-12-16): hold-out PF 0.83, -5.8%/yr vs Nifty -1.5%/yr (development: PF 2.46, 30.4%/yr)  
+Card written before any run: R passed
 Instruments: the 200 most liquid NSE stocks at each rebalance (126-day median traded value,
 price >= Rs 50, 500+ sessions of history). Daily closes.
 
