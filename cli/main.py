@@ -13,7 +13,7 @@ from cli.models import AnalystType, AssetType
 # up front was ~3-4 s of every market command. They stay attributes of this module
 # (``cli.main.run_backtest`` etc.), resolved on first access.
 MARKET_COMMANDS = frozenset({"breakout", "scan", "setups", "multibagger", "pick", "allocate", "calls",
-                             "alerts", "journal", "headlines", "market-status", "symbols"})
+                             "alerts", "journal", "desk", "headlines", "market-status", "symbols"})
 _LAZY = {
     "run_analysis": ("cli.run", "run_analysis"),
     "filter_analysts_for_asset_type": ("cli.prompts", "filter_analysts_for_asset_type"),
@@ -512,6 +512,15 @@ def _register_options():
 
 
 _register_options()
+
+
+def _register_desk():
+    from cli.desk import app as desk_app
+
+    app.add_typer(desk_app, name="desk")
+
+
+_register_desk()
 
 
 @app.command()
