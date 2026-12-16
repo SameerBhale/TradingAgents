@@ -13,7 +13,7 @@ from cli.models import AnalystType, AssetType
 # up front was ~3-4 s of every market command. They stay attributes of this module
 # (``cli.main.run_backtest`` etc.), resolved on first access.
 MARKET_COMMANDS = frozenset({"breakout", "scan", "setups", "multibagger", "pick", "allocate", "calls",
-                             "alerts", "journal", "desk", "headlines", "market-status", "symbols"})
+                             "alerts", "journal", "desk", "core-review", "headlines", "market-status", "symbols"})
 _LAZY = {
     "run_analysis": ("cli.run", "run_analysis"),
     "filter_analysts_for_asset_type": ("cli.prompts", "filter_analysts_for_asset_type"),
@@ -310,6 +310,34 @@ def multibagger(
         console.print(f"[red]{escape(str(exc))}[/red]")
         raise typer.Exit(code=1) from None
     raise typer.Exit(code=code)
+
+
+@app.command("core-review")
+def core_review(
+    start: str = typer.Option("2026-09-01", "--start", help="First month whose month-end list is reviewed"),
+    end: str = typer.Option("2026-12-31", "--end", help="Review results to this close (or the latest close)"),
+    extra: list[str] = typer.Option(["2026-12-16"], "--extra", help="Other list dates to include (YYYY-MM-DD)"),
+    save: bool = typer.Option(False, "--save", help="Also save to ~/.tradingagents/scans/core-review-<date>.md"),
+):
+    """How the momentum core's recent lists did: each list alone, and the rules month by month."""
+    import os
+    from datetime import date as _date
+
+    from tradingagents.scanner import data as data_mod
+    from tradingagents.scanner.core_review import report
+
+    from tradingagents.scanner.core_review import cut
+
+    md = data_mod.load()
+    if md.last > _date.fromisoformat(end):       # run late: still measure to the end date's close
+        md = cut(md, _date.fromisoformat(end))
+    text = report(md, _date.fromisoformat(start), _date.fromisoformat(end), [_date.fromisoformat(x) for x in extra])
+    print(text)
+    if save:
+        path = os.path.join(os.path.expanduser("~"), ".tradingagents", "scans", f"core-review-{md.last}.md")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        print(f"\nSaved: {path}")
 
 
 @app.command()
