@@ -40,6 +40,7 @@ CARDS = {c.id: c for c in [
          [{"lookback": [60, 125, 250]}, {"hold": [10, 20, 30]}], beat_nifty_pp=2.0),
 ]}
 OPTIONS_CARD = "D-004"
+TRY_STAGES = ("V1", "V2", "V2-cliff", "final", "V3-cost")
 
 
 @lru_cache(maxsize=4)
@@ -206,7 +207,10 @@ class Desk:
                  f"picks {[r['pick'] for r in rows]} (V2: { {x: params[x] for x in grid} })")
 
     def v5(self, final_s: dict, daily: pd.Series):
-        runs = [r for r in self.ledger.data["runs"] if r["stage"] != "V6"]
+        # Tries = the alternatives chosen among on the same sample (full development window). Sub-window runs
+        # (V3 blocks, V4 folds) are checks on other samples, not alternatives: their Sharpe ratios differ by
+        # period, and counting them would inflate the luck bar (fixed 2026-12-16 after D-002's first V5).
+        runs = [r for r in self.ledger.data["runs"] if r["stage"] in TRY_STAGES]
         series = [self.ledger.series[r["id"]] for r in runs]
         reps = M.independent_tries(series)
         srs = []
@@ -235,6 +239,25 @@ class Desk:
         self.ledger.stage("V6", "pass" if ok else "fail", {"params": params, "result": s, "why": why})
         self.log(f"V6 HOLD-OUT {'PASS' if ok else 'FAIL'}: {_fmt(s)}{'  ' + why if why else ''}")
         return ok
+
+    def redo_v5(self) -> str:
+        """Re-run V5 after the validator fix above, for a card it retired before its hold-out was read."""
+        d = self.ledger.data
+        if d["status"] != "retired at V5" or d.get("holdout"):
+            self.log(f"{self.card.id}: nothing to redo ({d['status']})")
+            return d["status"]
+        d.setdefault("amendments", []).append(
+            "2026-12-16: V5 re-run after a validator fix (sub-window runs were counted as tries); "
+            f"first V5 verdict was {d['stages']['V5']}")
+        params = d["final_params"]
+        s, daily, _ = self.run(params, S.DATA_START, S.DEV_END, "final")
+        status = "retired at V5"
+        if self.v5(s, daily):
+            self.ledger.save()
+            status = "incubation" if self.v6(params) else "retired at V6"
+        d["status"] = status
+        self.ledger.save()
+        return status
 
     # -- the whole card ---------------------------------------------------------------------------
     def validate(self) -> str:

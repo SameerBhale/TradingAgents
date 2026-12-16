@@ -11,7 +11,9 @@ app = typer.Typer(help="Algo desk: research cards through strict validation (V1-
 
 
 @app.command()
-def validate(card: str = typer.Argument(..., help="Card id (D-001 ...) or 'all'")):
+def validate(card: str = typer.Argument(..., help="Card id (D-001 ...) or 'all'"),
+             redo_v5: bool = typer.Option(False, "--redo-v5", help="Re-run V5 after the 2026-12-16 validator fix "
+                                          "(only a card it retired before its hold-out was read)")):
     """Run a card through V1-V6 once. A decided card is never re-run; the hold-out is read once."""
     from tradingagents.desk import options_card
     from tradingagents.desk.pipeline import CARDS, Desk
@@ -22,7 +24,8 @@ def validate(card: str = typer.Argument(..., help="Card id (D-001 ...) or 'all'"
         if cid == options_card.CARD:
             status = options_card.validate(log=console.print)
         elif cid in CARDS:
-            status = Desk(CARDS[cid], log=console.print).validate()
+            desk = Desk(CARDS[cid], log=console.print)
+            status = desk.redo_v5() if redo_v5 else desk.validate()
         else:
             console.print(f"[red]No card {cid}[/red]")
             raise typer.Exit(1)
