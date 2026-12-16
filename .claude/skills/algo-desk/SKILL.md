@@ -26,11 +26,13 @@ Docs: docs/desk/README.md (rules, bars), docs/desk/RESULTS.md (record), docs/des
 
 ## Options (D-004, the put rule)
 
-Paper only. The user stopped live options on 2026-12-04 for their health. The desk replays the rule
-after each close, so nothing needs watching. Never restart live option alerts, the watcher or
-Telegram option messages unless the user asks for that exact thing in this conversation. Verdict only
-after 20 paper trades and 4 weeks: forward PF >= 1.15 and no worse than half the backtest's +0.64R a
-trade. Even then, going live is the user's call: lay out the record and ask.
+Live alerts ON from 2026-12-17 at the user's request (2026-12-16): Telegram, main put rule only
+(TA-Options-Watch, weekdays 09:14; the pullback15 rule stays off unless TA_OPTIONS_PULLBACK15=1).
+The 4-week paper test runs alongside: `desk trades` replays the rule after each close (model
+premiums); `tradingagents options log` / `options review` show the alerts with the NSE premium seen.
+Verdict after 20 trades and 4 weeks (from about 2027-01-14): forward PF >= 1.15 and no worse than
+half the backtest's +0.64R a trade; compare live premiums against the model. Turn alerts off with
+`Unregister-ScheduledTask -TaskName TA-Options-* -Confirm:$false` if the user asks.
 
 ## A new idea ("new <idea>")
 

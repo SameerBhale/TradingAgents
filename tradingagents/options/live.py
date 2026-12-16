@@ -612,14 +612,24 @@ def watch(every_sec: int = 15, send: bool = True) -> None:
                     print(m.splitlines()[0], flush=True)
             except Exception as exc:          # a data hiccup must not kill the day's watcher
                 logger.warning("cycle failed: %s", exc)
-            try:                              # second rule: NIFTY 15-min pullback put (own module and state)
+            try:                              # second rule: NIFTY 15-min pullback put (own module and state);
+                # off unless TA_OPTIONS_PULLBACK15=1: it failed the 5% premium stress, and only the main put
+                # rule passed the algo desk (D-004, 2026-12-16)
+                if os.getenv("TA_OPTIONS_PULLBACK15", "0") != "1":
+                    raise _Skip
                 from tradingagents.options import pullback15
                 for m in pullback15.cycle(send):
                     print(m.splitlines()[0], flush=True)
+            except _Skip:
+                pass
             except Exception as exc:
                 logger.warning("pullback15 cycle failed: %s", exc)
             gap_start = _gap_notice(gap_start, send)
         _time.sleep(every_sec)
+
+
+class _Skip(Exception):
+    pass
 
 
 GAP_NOTICE_SEC = 60
