@@ -521,6 +521,8 @@ def cycle(send: bool = True) -> list[str]:
     st = _state(d)
     msgs = []
     poll_ticks(now)
+    from tradingagents.options import guard
+    halted = guard.paused()             # pause rules (guard.py): no new entries; open trades' exits still go out
     for t in evaluate(d):
         k_entry = t.key()
         if t.fill_ts and k_entry in st.get("entries", {}):   # keep the levels sent in the BUY alert
@@ -529,6 +531,8 @@ def cycle(send: bool = True) -> list[str]:
         for k, ts, _ in t.events:
             ev_id = f"{t.key()}:{k}"
             if ev_id in st["sent"]:
+                continue
+            if halted and k in ("armed", "entry") and k_entry not in st.get("entries", {}):
                 continue
             subject = f"[Option] {SETUP_LABEL} | {EVENT_SUBJECT.get(k, k)}: {contract(t)}" + \
                 (f" ({t.expiry:%d %b} expiry)" if t.expiry else "")
@@ -605,6 +609,11 @@ def watch(every_sec: int = 15, send: bool = True) -> None:
                 journal.settle()
             except Exception as exc:
                 logger.warning("journal settle failed: %s", exc)
+            try:
+                from tradingagents.options import guard
+                guard.check(send)
+            except Exception as exc:
+                logger.warning("guard check failed: %s", exc)
             return
         if now.time() >= OPEN:
             try:

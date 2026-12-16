@@ -147,6 +147,29 @@ def feedback(
     print(f"Noted on {r['id']} ({r['contract']}).")
 
 
+@app.command("guard")
+def guard_status():
+    """The pause rules' state: live R, drawdown, last-20 PF, premium gap, paused or not."""
+    from tradingagents.options import guard
+
+    ev = guard.check(send=False)
+    print(f"Paused: {'YES - ' + str(ev['reason']) if ev['paused'] else 'no'}")
+    print(f"Live closed trades {ev['trades']}, total {ev['total_r']}R, now {ev['drawdown_r']}R below peak "
+          f"(pause at {guard.MAX_DD_R:.0f}R); last-{guard.ROLLING} PF {ev['rolling_pf'] or '-'} (pause under "
+          f"{guard.MIN_ROLLING_PF}); premium gap {ev['premium_gap'] if ev['premium_gap'] is not None else '-'}")
+    if ev["review"]:
+        print("REVIEW:", ev["review"])
+
+
+@app.command("resume")
+def resume():
+    """Lift a pause (your decision, after looking at why it paused)."""
+    from tradingagents.options import guard
+
+    guard.resume()
+    print("Put alerts resumed.")
+
+
 @app.command("telegram-chatid")
 def telegram_chatid():
     """Find your Telegram chat id: message your bot once, then run this."""

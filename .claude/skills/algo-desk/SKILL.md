@@ -31,7 +31,9 @@ Live alerts ON from 2026-12-17 at the user's request (2026-12-16): Telegram, mai
 The 4-week paper test runs alongside: `desk trades` replays the rule after each close (model
 premiums); `tradingagents options log` / `options review` show the alerts with the NSE premium seen.
 Verdict after 20 trades and 4 weeks (from about 2027-01-14): forward PF >= 1.15 and no worse than
-half the backtest's +0.64R a trade; compare live premiums against the model. Turn alerts off with
+half the backtest's +0.64R a trade; compare live premiums against the model. Pause rules (options/guard.py, agreed 2026-12-16): new BUY alerts stop at 12R below the live peak or
+last-20 PF < 0.8, with a Telegram notice; a >5% premium gap vs the model sends a REVIEW. `options guard`
+shows the state; only the user lifts a pause (`options resume`). Turn alerts off with
 `Unregister-ScheduledTask -TaskName TA-Options-* -Confirm:$false` if the user asks.
 
 ## A new idea ("new <idea>")
