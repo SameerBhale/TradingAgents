@@ -6,6 +6,9 @@
 #   2. tradingagents options alert-test   (a test alert must arrive)
 #   3. powershell -ExecutionPolicy Bypass -File scripts\register_option_alerts.ps1
 #
+# PAPER MODE since 2026-12-16 (user): --silent records every signal and outcome, sends nothing.
+# For live Telegram alerts again, drop --silent below and re-run this script.
+#
 # Creates two tasks (no console windows, run on battery too):
 #   TA-Options-Watch  weekdays 09:14: the main put rule only (algo desk D-004; the pullback15 rule stays off
 #                     unless TA_OPTIONS_PULLBACK15=1). Checks every 15 seconds until 15:30: GET READY / BUY /
@@ -21,12 +24,12 @@ $pythonw = Join-Path (Split-Path $python) "pythonw.exe"      # no console window
 if (-not (Test-Path $pythonw)) { $pythonw = $python }
 $launcher = Join-Path $repo "scripts/run_headless.py"
 
-$action = New-ScheduledTaskAction -Execute $pythonw -Argument "`"$launcher`" watch options watch --every 15" -WorkingDirectory $repo
+$action = New-ScheduledTaskAction -Execute $pythonw -Argument "`"$launcher`" watch options watch --every 15 --silent" -WorkingDirectory $repo
 $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek $days -At "09:14"
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 7) `
     -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 Register-ScheduledTask -TaskName "TA-Options-Watch" -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
-Write-Output "Registered TA-Options-Watch at 09:14 (weekdays): options watch --every 15"
+Write-Output "Registered TA-Options-Watch at 09:14 (weekdays): options watch --every 15 --silent (paper, no alerts)"
 
 $botAction = New-ScheduledTaskAction -Execute $pythonw -Argument "`"$launcher`" bot options bot" -WorkingDirectory $repo
 $botTrigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME

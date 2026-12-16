@@ -45,13 +45,15 @@ def watch(
     every: int = typer.Option(15, "--every", help="Seconds between checks"),
     dry_run: bool = typer.Option(False, "--dry-run", help="Print alerts instead of mailing"),
     once: bool = typer.Option(False, "--once", help="One check, then exit"),
+    silent: bool = typer.Option(False, "--silent", help="Paper mode: record every signal and outcome in the journal, "
+                                "send nothing (no Telegram / email)"),
 ):
     """09:15-15:30: send GET READY / BUY / SELL HALF / SELL REST / STOPLOSS / SQUARE OFF as they happen."""
     from tradingagents.options import live
 
     _headless_log("watch")
     if once:
-        for m in live.cycle(send=not dry_run):
+        for m in live.cycle(send=not (dry_run or silent)):
             print(m, "\n")
         return
     if dry_run:
@@ -61,7 +63,9 @@ def watch(
                 print(m, "\n", flush=True)
             _t.sleep(every)
         return
-    live.watch(every_sec=every, send=True)
+    if silent:   # paper mode records every rule, the pullback15 put included (user, 2026-12-16)
+        os.environ.setdefault("TA_OPTIONS_PULLBACK15", "1")
+    live.watch(every_sec=every, send=not silent)
 
 
 @app.command("replay")

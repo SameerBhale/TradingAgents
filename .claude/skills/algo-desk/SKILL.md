@@ -24,6 +24,15 @@ Docs: docs/desk/README.md (rules, bars), docs/desk/RESULTS.md (record), docs/des
 - "validate D-00x": `tradingagents desk validate D-00x`. A decided card is never re-run and the
   hold-out is read once; never work around SealError.
 
+## Paper mode (user, 2026-12-16: "paper trade all strategies, no Telegram, just a record")
+
+NOTHING is sent: TA-Options-Watch runs `options watch --silent` (main put rule + pullback15 recorded in the
+journals), TA-Weekly is disabled, TA-Desk-Paper (weekdays 18:30) appends `desk paper --record` to
+~/.tradingagents/desk/paper.jsonl (D-001..D-003 bought at the 2026-12-17 close, the put rule replay, the
+live journals). "how is the paper test" = `tradingagents desk paper`, `options guard`, `calls review`.
+Turn alerts back on only when the user asks: drop --silent in scripts/register_option_alerts.ps1, re-run it,
+and `Enable-ScheduledTask TA-Weekly`.
+
 ## Options (D-004, the put rule)
 
 Live alerts ON from 2026-12-17 at the user's request (2026-12-16): Telegram, main put rule only

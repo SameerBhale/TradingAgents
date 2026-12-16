@@ -165,13 +165,22 @@ def low_vol_pick(p: Panel, i: int, lookback: int = 250, hold: int = 20) -> list[
     return [p.close.columns[cols[k]] for k in order if np.isfinite(vol[k])]
 
 
-def monthly_portfolio(p: Panel, start: date, end: date, cost: float, pick) -> tuple[pd.Series, pd.DataFrame]:
+def monthly_portfolio(p: Panel, start: date, end: date, cost: float, pick,
+                      enter_now: bool = False) -> tuple[pd.Series, pd.DataFrame]:
     """Pick at each month-end close, trade at the next session's close; continuing names untouched, exits'
-    proceeds split equally among entrants."""
+    proceeds split equally among entrants. ``enter_now`` (paper trading): also buy the latest month-end list at
+    the first session on/after ``start``, mid-month."""
     idx = p.close.index
     c = p.close.ffill(limit=5).to_numpy()
     a = idx.searchsorted(pd.Timestamp(start))
     ends = [e for e in _month_ends(idx) if e + 1 >= a and e + 1 < len(idx)]
+    if enter_now and 0 < a < len(idx) and (not ends or ends[0] + 1 > a):
+        ends = [a - 1, *ends]             # entry at session a; the pick still reads month-end data only
+        _now_pick = pick
+        prior = [e for e in _month_ends(idx) if e < a]
+
+        def pick(q, i, _p=_now_pick, _first=a - 1, _me=(prior[-1] if prior else a - 1)):
+            return _p(q, _me if i == _first else i)
     if not ends:
         return pd.Series(dtype=float), pd.DataFrame()
     first = ends[0] + 1

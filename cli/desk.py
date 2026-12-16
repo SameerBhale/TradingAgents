@@ -88,3 +88,17 @@ def trades():
                   + f". {p['verdict']}.")
     for t in p.get("last", []):
         console.print(f"  {t['date']} {t['symbol']} {t['strike']:.0f} {t['side']}: {t['r']:+.2f}R")
+
+
+@app.command()
+def paper(record: bool = typer.Option(False, "--record", help="Append today's snapshot (the scheduled task does this)")):
+    """Silent paper record of every strategy since 2026-12-17: stock cards, the put rule replay, the live journals."""
+    import json as _json
+
+    from tradingagents.desk import paper as pp
+
+    snap = pp.record() if record else pp.snapshot()
+    console.print(f"Paper since {snap['since']}, last session {snap['session']}")
+    for cid, v in snap["cards"].items():
+        console.print(f"  {cid}: {_json.dumps(v)}")
+    console.print(f"  live (silent watcher): {_json.dumps(snap['live_journal'])}")
