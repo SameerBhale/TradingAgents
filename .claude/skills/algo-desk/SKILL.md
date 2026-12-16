@@ -35,13 +35,13 @@ and `Enable-ScheduledTask TA-Weekly`.
 
 ## Options (D-004, the put rule)
 
-Live alerts ON from 2026-12-17 at the user's request (2026-12-16): Telegram, main put rule only
-(TA-Options-Watch, weekdays 09:14; the pullback15 rule stays off unless TA_OPTIONS_PULLBACK15=1).
+Silent paper mode (see above) since 2026-12-16: the watcher records the main put rule AND pullback15
+(--silent turns pullback15 on), sends nothing. If the user asks for live alerts again: main put rule only.
 The 4-week paper test runs alongside: `desk trades` replays the rule after each close (model
 premiums); `tradingagents options log` / `options review` show the alerts with the NSE premium seen.
 Verdict after 20 trades and 4 weeks (from about 2027-01-14): forward PF >= 1.15 and no worse than
-half the backtest's +0.64R a trade; compare live premiums against the model. Pause rules (options/guard.py, agreed 2026-12-16): new BUY alerts stop at 12R below the live peak or
-last-20 PF < 0.8, with a Telegram notice; a >5% premium gap vs the model sends a REVIEW. `options guard`
+half the backtest's +0.64R a trade; compare live premiums against the model. Pause rules (options/guard.py, agreed 2026-12-16): new BUY entries stop at 12R below the live peak or
+last-20 PF < 0.8 (Telegram notice only when not silent); a >5% premium gap vs the model sends a REVIEW. `options guard`
 shows the state; only the user lifts a pause (`options resume`). Turn alerts off with
 `Unregister-ScheduledTask -TaskName TA-Options-* -Confirm:$false` if the user asks.
 
