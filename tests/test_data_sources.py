@@ -79,3 +79,39 @@ def test_crosscheck_replaces_a_bar_that_disagrees_with_nse(monkeypatch):
     frames = {"AAA.NS": good, "BBB.NS": bad}
     assert data_mod._crosscheck(frames, date(2026, 11, 5)) == 1
     assert frames["BBB.NS"].loc[idx[-1], "Close"] == 10.0 and frames["AAA.NS"].loc[idx[-1], "Close"] == 10.05
+
+
+def _split_case(monkeypatch, source_close):
+    """BOSCHLTD, Dec 2026: history restated for a 20x split+bonus one session before the ex-date."""
+    idx = pd.to_datetime(["2026-12-18", "2026-12-21", "2026-12-22"])
+    raw = {date(2026, 12, 21): {"BOSCHLTD": (59300, 59350, 56165, 56600.0, 100)},
+           date(2026, 12, 22): {"BOSCHLTD": (56600, 57540, 54735, 54735.0, 100)}}
+    monkeypatch.setattr(data_mod.nse_bhav, "equity_bars", lambda d: raw.get(d, {}))
+    c = [2955.0, 2830.0, source_close]
+    return pd.DataFrame({"Open": c, "High": c, "Low": c, "Close": c, "Volume": [2000.0] * 3}, index=idx)
+
+
+@pytest.mark.unit
+def test_crosscheck_keeps_prices_already_restated_for_a_split(monkeypatch):
+    frames = {"BOSCHLTD.NS": _split_case(monkeypatch, 2736.75)}
+    assert data_mod._crosscheck(frames, date(2026, 12, 22)) == 0
+    assert frames["BOSCHLTD.NS"]["Close"].iloc[-1] == 2736.75
+    wrong = {"BOSCHLTD.NS": _split_case(monkeypatch, 2500.0)}        # truly wrong: corrected, on the new count
+    assert data_mod._crosscheck(wrong, date(2026, 12, 22)) == 1
+    assert wrong["BOSCHLTD.NS"]["Close"].iloc[-1] == pytest.approx(2736.75)
+    assert wrong["BOSCHLTD.NS"]["Volume"].iloc[-1] == pytest.approx(2000)
+
+
+@pytest.mark.unit
+def test_patched_session_is_put_on_the_restated_share_count(monkeypatch):
+    frames = {"BOSCHLTD.NS": _split_case(monkeypatch, 1.0).iloc[:2]}
+    monkeypatch.setattr(data_mod.nse_bhav, "index_bar", lambda d: (1, 1, 1, 1, 0))
+    data_mod.nse_bhav.patch(frames, [date(2026, 12, 22)])
+    assert frames["BOSCHLTD.NS"]["Close"].iloc[-1] == pytest.approx(2736.75)
+
+
+@pytest.mark.unit
+def test_ex_date_bar_on_the_new_count_is_not_divided_again(monkeypatch):
+    frame = _split_case(monkeypatch, 1.0).iloc[:2]
+    bar = data_mod.nse_bhav.on_scale((2700, 2800, 2650, 2750.0, 9), frame, date(2026, 12, 22), symbol="BOSCHLTD")
+    assert bar[3] == 2750.0

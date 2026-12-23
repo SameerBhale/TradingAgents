@@ -85,7 +85,9 @@ def fetch_prices(secs: dict[str, india.IndianSecurity], settled: date, refresh: 
 
 
 def _crosscheck(frames: dict[str, pd.DataFrame], day: date) -> int:
-    """Replace a latest bar more than CROSSCHECK_PCT off NSE's own close. Returns how many."""
+    """Replace a latest bar more than CROSSCHECK_PCT off NSE's own close. Returns how many.
+    NSE's price is first put on the frame's share count, so a source that has already
+    restated a coming split or bonus is not "corrected" back to the old price."""
     try:
         bars = nse_bhav.equity_bars(day)
     except Exception:
@@ -93,11 +95,15 @@ def _crosscheck(frames: dict[str, pd.DataFrame], day: date) -> int:
     if not bars:
         return 0
     ts, fixed = pd.Timestamp(day), 0
+    prior: dict[date, dict] = {}
     for sym, df in frames.items():
         bar = bars.get(sym.removesuffix(".NS"))
         if bar is None or ts not in df.index or not bar[3]:
             continue
         close = df.at[ts, "Close"]
+        if close == close and abs(close / bar[3] - 1) * 100 <= CROSSCHECK_PCT:
+            continue
+        bar = nse_bhav.on_scale(bar, df, day, near=close, prior=prior, symbol=sym.removesuffix(".NS"))
         if close == close and abs(close / bar[3] - 1) * 100 <= CROSSCHECK_PCT:
             continue
         df.loc[ts, ["Open", "High", "Low", "Close", "Volume"]] = list(bar)

@@ -261,7 +261,7 @@ def live_plan(card_id: str, p: Panel, params: dict) -> dict:
     return {"kind": "none"}
 
 
-def fresh_panel() -> Panel:
+def fresh_frames() -> dict[str, pd.DataFrame]:
     """The latest settled session for the scanner's stock universe plus the Nifty (Upstox -> Yahoo -> NSE)."""
     from tradingagents.dataflows import india
     from tradingagents.scanner import data
@@ -273,4 +273,8 @@ def fresh_panel() -> Panel:
         while not india.is_trading_day(settled):
             settled = india.previous_trading_day(settled)
     frames, _ = data.fetch_prices(data.stock_universe(), settled, nifty=True)
-    return panel_from_frames(frames)
+    return frames
+
+
+def fresh_panel() -> Panel:
+    return panel_from_frames(fresh_frames())

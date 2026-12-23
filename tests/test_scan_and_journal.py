@@ -507,3 +507,10 @@ def test_strict_shows_best_then_better_then_good_and_limits_rows():
     assert [i["rank"] for i in v["swing"]["ideas"]] == list(range(1, 11))
     assert len(v["value"]["picks"]) == 10 and all("AVOID" not in p["verdict"] for p in v["value"]["picks"])
     assert len(strict_view(r)["swing"]["ideas"]) == 14
+
+
+@pytest.mark.unit
+def test_flag_is_capped_at_ok_and_ct_is_retired():
+    good = {"12m": {"trades": 90, "expectancy_r": 0.3}, "6m": {"trades": 40, "expectancy_r": 0.2}}
+    assert D._grade("vcp", good) == "GOOD" and D._grade("flag", good) == "OK"
+    assert "ct" not in S.STRATEGIES and "ct" in S.LABELS

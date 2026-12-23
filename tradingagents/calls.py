@@ -5,8 +5,10 @@ date, symbol and kind). ``review`` replays each swing/value call on the prices
 that followed (same mechanics as the backtest: buy-stop or buy at the next open,
 stop, target, time exit; swing calls since 2026-11-05: half at the target,
 the rest on a 20-EMA close; a call that opens at or below its stop is
-"invalidated", not a trade; prices logged before a split or bonus are
-rescaled to Yahoo's adjusted bars) and summarizes the hit rate by verdict and strategy.
+"invalidated", not a trade; a limit order waits up to LIMIT_DAYS sessions; prices logged before a split or bonus are
+rescaled to Yahoo's adjusted bars) and summarizes the hit rate by verdict and strategy:
+after costs, open trades included, against the Nifty over the same days, and with a
+stock counted once while its earlier call of the same kind is still running.
 ``feedback`` attaches your notes. Together they show which calls
 deserve more trust, and which need a rule change.
 """
@@ -19,6 +21,12 @@ import os
 from datetime import date
 
 import pandas as pd
+
+NIFTY = "^NSEI"
+COST_PCT = 0.30       # round trip, as in the backtests
+LIMIT_DAYS = 60       # sessions a demand-zone limit order (a standing GTT) is left waiting
+MAX_CHASE = 1.03      # a buy-stop that opens further above its trigger is not chased (daily.max_entry_for)
+VERDICT_WORDS = ("BEST", "BETTER", "GOOD", "OK", "AVOID")
 
 
 def calls_path() -> str:
@@ -131,9 +139,14 @@ def outcome(call: dict, bars: pd.DataFrame) -> dict:
         if first["High"] < call["entry"]:
             return {"status": "not triggered", **adj}
         entry = max(call["entry"], first["Open"])
-    elif call["entry_type"] == "limit":
-        if first["Low"] > call["entry"]:
+        if entry > call["entry"] * MAX_CHASE:
             return {"status": "not triggered", **adj}
+    elif call["entry_type"] == "limit":
+        hit = (after["Low"].iloc[:LIMIT_DAYS] <= call["entry"]).to_numpy()
+        if not hit.any():
+            return {"status": "waiting" if len(after) < LIMIT_DAYS else "not triggered", **adj}
+        after = after.iloc[int(hit.argmax()):]
+        first = after.iloc[0]
         entry = min(call["entry"], first["Open"])
     else:
         entry = first["Open"]
@@ -142,7 +155,8 @@ def outcome(call: dict, bars: pd.DataFrame) -> dict:
         # Opened at or below the stop: the plan is void before the buy, so no trade.
         return {"status": "invalidated", "gap_pct": round((first["Open"] / call["entry"] - 1) * 100, 2), **adj}
     res = _replay(call, bars, after, entry, stop, target)
-    return {**res, **adj}
+    out = after.index[res["days"] - 1]
+    return {**res, "entry_date": str(after.index[0].date()), "last_date": str(out.date()), **adj}
 
 
 def _replay(call: dict, bars: pd.DataFrame, after: pd.DataFrame, entry: float, stop: float,
@@ -180,33 +194,78 @@ def _outcome_trailing(bars: pd.DataFrame, after: pd.DataFrame, entry: float, sto
     return {"status": status, "exit_detail": outcome, "ret_pct": round(gross * 100, 2), "days": j + 1}
 
 
+def _nifty_pct(r: dict, nifty: pd.DataFrame | None) -> float | None:
+    """The Nifty from the open of the call's entry day to the close of its exit (or latest) day."""
+    if nifty is None or nifty.empty or not r.get("entry_date"):
+        return None
+    w = nifty.loc[r["entry_date"]: r["last_date"]]
+    return round(float(w["Close"].iloc[-1] / w["Open"].iloc[0] - 1) * 100, 2) if len(w) else None
+
+
+def _mark_repeats(rows: list[dict]) -> None:
+    """``repeat``: a call on a stock whose earlier bought call of the same kind had not exited yet."""
+    busy: dict[tuple, str] = {}
+    for r in sorted(rows, key=lambda r: r["as_of"]):
+        key = (r["kind"], r["symbol"])
+        r["repeat"] = r["as_of"] < busy.get(key, "")
+        if r.get("ret_pct") is not None and not r["repeat"]:
+            busy[key] = "9999" if r["status"] == "open" else r["last_date"]
+
+
+def _verdict_word(r: dict) -> str:
+    for text in (r.get("tier"), r.get("verdict")):
+        word = str(text or "").replace(":", " ").replace(",", " ").split(" ")[0]
+        if word in VERDICT_WORDS:
+            return word
+    return "older scale"
+
+
+def _stats(d: pd.DataFrame) -> dict:
+    out = {"n": int(len(d)), "open": int((d["status"] == "open").sum()),
+           "win_rate": round(float((d["net_pct"] > 0).mean() * 100), 0),
+           "avg_ret_pct": round(float(d["net_pct"].mean()), 2)}
+    v = d.dropna(subset=["nifty_pct"])
+    if len(v):
+        edge = v["net_pct"] - v["nifty_pct"]
+        out |= {"nifty_pct": round(float(v["nifty_pct"].mean()), 2), "vs_nifty_pct": round(float(edge.mean()), 2),
+                "beat_nifty": round(float((edge > 0).mean() * 100), 0)}
+    return out
+
+
 def review(bars_by_symbol: dict[str, pd.DataFrame], path: str | None = None) -> dict:
-    rows = _load(path)
+    """Every call's outcome, and the results by group. ``bars_by_symbol`` may carry the Nifty
+    (``^NSEI``) for the comparison. Rows keep the gross ``ret_pct``; ``net_pct`` and all averages
+    are after COST_PCT."""
+    nifty = bars_by_symbol.get(NIFTY)
     out = []
-    for r in rows:
+    for r in _load(path):
         bars = bars_by_symbol.get(r["symbol"])
-        res = outcome(r, bars) if bars is not None else {"status": "no data"}
-        out.append({**r, **res})
-    df = pd.DataFrame(out)
-    if df.empty:
+        row = {**r, **(outcome(r, bars) if bars is not None else {"status": "no data"})}
+        row["net_pct"] = round(row["ret_pct"] - COST_PCT, 2) if row.get("ret_pct") is not None else None
+        row["nifty_pct"] = _nifty_pct(row, nifty)
+        row["verdict_word"] = _verdict_word(row)
+        out.append(row)
+    if not out:
         return {"calls": 0, "rows": []}
-    closed = df[df["status"].isin(["stop", "target", "time"])]
+    _mark_repeats(out)
+    df = pd.DataFrame(out)
+    df[["net_pct", "nifty_pct"]] = df[["net_pct", "nifty_pct"]].astype(float)
+    bought = df[df["net_pct"].notna() & ~df["repeat"].astype(bool)]
+    closed = bought[bought["status"] != "open"]
 
     def group(col):
-        if closed.empty:
-            return {}
-        g = closed.groupby(col)["ret_pct"]
-        return {str(k): {"n": int(len(v)), "win_rate": round(float((v > 0).mean() * 100), 0),
-                         "avg_ret_pct": round(float(v.mean()), 2)} for k, v in g}
+        return {str(k): _stats(g) for k, g in bought.groupby(col)}
 
     return {
         "calls": int(len(df)),
         "by_status": df["status"].value_counts().to_dict(),
+        "repeats": int((df["repeat"].astype(bool) & df["net_pct"].notna()).sum()),
+        "bought": int(len(bought)),
         "closed": int(len(closed)),
-        "win_rate": round(float((closed["ret_pct"] > 0).mean() * 100), 1) if not closed.empty else None,
-        "avg_ret_pct": round(float(closed["ret_pct"].mean()), 2) if not closed.empty else None,
+        "win_rate": round(float((closed["net_pct"] > 0).mean() * 100), 1) if not closed.empty else None,
+        "avg_ret_pct": round(float(closed["net_pct"].mean()), 2) if not closed.empty else None,
         "by_kind": group("kind"), "by_grade": group("grade"), "by_strategy": group("strategy"),
-        "by_verdict": group("verdict"),
+        "by_verdict": {f"{k} {w}": _stats(g) for (k, w), g in bought.groupby(["kind", "verdict_word"])},
         "feedback": [r for r in out if r.get("feedback")],
         "rows": out,
     }

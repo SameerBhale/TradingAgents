@@ -435,17 +435,24 @@ def calls_review(as_json: bool = typer.Option(False, "--json", help="Print as JS
     if not rows:
         console.print("No calls logged yet: each /trade-setups run logs its calls.")
         return
-    bars = download_daily(sorted({r["symbol"] for r in rows}), period="6mo")
+    bars = download_daily(sorted({r["symbol"] for r in rows} | {calls_mod.NIFTY}), period="2y")
     rep = calls_mod.review(bars)
     if as_json:
         print(_json.dumps({k: v for k, v in rep.items() if k != "rows"}, indent=1, default=str))
         return
     console.print(f"{rep['calls']} calls logged; status: {rep['by_status']}")
     if rep["closed"]:
-        console.print(f"Closed: {rep['closed']}, {rep['win_rate']}% winners, avg {rep['avg_ret_pct']:+.2f}% per call")
-        for key in ("by_kind", "by_grade", "by_strategy", "by_verdict"):
-            console.print(f"  {key[3:]}: " + ", ".join(f"{k} n={v['n']} win={v['win_rate']:.0f}% avg={v['avg_ret_pct']:+.2f}%"
-                                                       for k, v in rep[key].items()))
+        console.print(f"Closed only: {rep['closed']}, {rep['win_rate']}% winners, avg {rep['avg_ret_pct']:+.2f}% per call")
+    if rep.get("bought"):
+        console.print(f"Bought: {rep['bought']} (open ones included; {rep['repeats']} repeats of a running call left out). "
+                      f"After {calls_mod.COST_PCT:.1f}% costs; Nifty over the same days.")
+        for key in ("by_kind", "by_strategy", "by_verdict"):
+            console.print(f"\n{'By ' + key[3:]:<20}{'n':>4}{'open':>6}{'won':>6}{'avg':>8}{'Nifty':>8}{'diff':>8}{'beat':>6}")
+            for k, v in rep[key].items():
+                vs = (f"{v['nifty_pct']:>+7.1f}%{v['vs_nifty_pct']:>+7.1f}%{v['beat_nifty']:>5.0f}%" if "nifty_pct" in v else "")
+                few = "  (too few)" if v["n"] < 20 else ""
+                console.print(f"{k:<20}{v['n']:>4}{v['open']:>6}{v['win_rate']:>5.0f}%{v['avg_ret_pct']:>+7.1f}%{vs}{few}",
+                              highlight=False)
     for r in rep["feedback"]:
         console.print(f"  feedback {r['as_of']} {r['symbol']}: {[f['note'] for f in r['feedback']]}")
 

@@ -243,8 +243,9 @@ In Claude Code, inside this folder:
 Without Claude Code: `tradingagents setups --capital 500000` and `tradingagents journal ...`.
 
 The plan, as 22 numbered rules with the numbers behind them: [docs/STRATEGY.md](docs/STRATEGY.md).
-Tested 2017-2026 with a point-in-time universe, after costs: the momentum core returned **+15.1% a year,
-worst drop -20.1%**; the Nifty 50 returned +11.3% a year, with a worst drop of -38.4%. Past results are not a promise.
+Tested Dec 2017 - Nov 2026 with a point-in-time universe, after costs: the momentum core (balanced mode) returned
+**+10% to +14% a year, worst drop -25% to -34%**, depending only on the day of the monthly review; the Nifty 50
+returned +9.6% a year without dividends, with a worst drop of -38%. Past results are not a promise.
 
 ### Daily top-10 trade ideas, trade journal (free, no API key)
 

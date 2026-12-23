@@ -2,8 +2,8 @@
 name: trade-setups
 description: >-
   NSE trade list: top 10 swing setups (BEST, then BETTER, then GOOD; stop 5-10%, target 10-20% for half, rest trailed on
-  the 20 EMA, no time limit) from nine strategies (52-week breakout, Minervini VCP,
-  Qullamaggie flag and episodic pivot, Kell EMA crossback, breakout + retest, CT + retest,
+  the 20 EMA, no time limit) from eight strategies (52-week breakout, Minervini VCP,
+  Qullamaggie flag and episodic pivot, Kell EMA crossback, breakout + retest,
   @VCPSwing buy before breakout, supply/demand zone; the demand zone uses its own 2-8% zone stop
   and a 2R target)
   and top 10 value buys (3-12 months), with BEST / BETTER / GOOD / OK / AVOID verdicts; liquid

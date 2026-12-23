@@ -96,7 +96,9 @@ class Setup:
         return (self.entry - self.stop) / self.entry * 100
 
 
-STRATEGIES = ("breakout", "vcp", "flag", "ep", "crossback", "retest", "ct", "bbb", "demand")
+STRATEGIES = ("breakout", "vcp", "flag", "ep", "crossback", "retest", "bbb", "demand")
+# Not scanned any more, rule kept for research: CT lost 1.1% a trade to the Nifty over 2017-2026 (542 trades).
+RETIRED = ("ct",)
 LABELS = {
     "breakout": "52-week high breakout",
     "vcp": "Minervini VCP (tight base, stage-2 uptrend)",
@@ -583,7 +585,7 @@ def signals(name: str, ind: pd.DataFrame, market: pd.DataFrame | None, shared: d
     computed once instead of once per strategy. Results are identical either way."""
     if name == "breakout":
         return E.signal_mask(ind, BREAKOUT_RULES, market)
-    if name not in STRATEGIES:
+    if name not in STRATEGIES + RETIRED:
         raise ValueError(f"unknown strategy {name!r}")
     memo = shared if shared is not None else {}
 

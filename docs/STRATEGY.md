@@ -5,7 +5,33 @@ universe is chosen as of each date (the most traded stocks then, not today's), w
 **0.30% round-trip costs**. The commands: `/trade-setups` (or `tradingagents setups`) and
 `/trade-journal`. Research: [breakout_research.md](breakout_research.md).
 
-## The numbers that chose the plan
+## Retest of 2026-12-23: read this before the tables below
+
+The first test reviewed only at month end. Moving the monthly review by 0, 5, 10 or 15 sessions
+changes nothing about the idea, yet moves the result a lot (Dec 2017 - Nov 2026, after costs):
+
+| Mode | Return a year | Worst drop |
+|---|---|---|
+| safe | +6.9% to +13.2% | -27% to -37% |
+| **balanced (default)** | **+10.2% to +13.8%** | **-25% to -34%** |
+| aggressive | +11.9% to +14.8% | -35% to -39% |
+| Nifty 50, without dividends | +9.6% | -38% |
+
+Plan for these ranges, not for the single +15.1% / -20.1% further down. With the month-end review
+the balanced mode lost 4% in 2025 and 3% in 2026 to 2 Nov.
+
+**Swing setups against the Nifty over the same days** (2017-06 to 2026-11, 15,511 trades, after 0.3%
+costs, no delivery filter): demand zone +0.97% a trade, VCP +0.92%, retest +0.55%, crossback
++0.50%, episodic pivot +0.41%, breakout +0.35%, buy before breakout +0.15%, flag +0.09%, CT
+-1.13%; all +0.40%. The median trade trails the Nifty: a few big winners make the average. Only the
+demand zone's edge is clear of chance (monthly t = 2.8). So CT is no longer scanned, a flag is
+never graded above OK, and demand zones are listed first.
+
+**Tested and not adopted**: weekly market switch (lower return, deeper drop), a 50-DMA fast switch
+(worse on one of four review days), volatility scaling to 20% (lower return). Paper test only:
+adding nearness to the 52-week high to the score (desk card D-005).
+
+## The numbers that chose the plan (first test, month-end review only)
 
 | Strategy, 2017-2026, after costs | Return a year | Worst drop | Worst year |
 |---|---|---|---|
@@ -64,7 +90,7 @@ entry (no fill, no trade):
 | Breakout + retest | supply-zone flip (Indian price-action practice, e.g. Apoorv Dubey); cup and handle (O'Neil); ascending triangle (Bulkowski) | a fresh breakout of a horizontal level (all-time high, 52-week high, flag and pole, ascending triangle, or cup-and-handle / base rim) after 20+ sessions under it, on 1.5x volume, a 4%+ move above it, a lighter-volume pullback that tests the level (within 3%) and holds it (no close 3%+ under), then a bounce over the prior day's high; stage-2 trend |
 | Buy before breakout | @VCPSwing ("Buy Before Breakout") on X; pocket pivots (Morales & Kacher) | a stage-2 leader (Trend Template, RS >= 70) in a base of 4+ weeks (the 60-session high set 20+ sessions ago), 0-8% under that pivot, prints a pocket pivot (an up day on volume above every down day's volume of the prior 10 sessions, closing above the 10-EMA), not 30%+ above the 50-EMA nor 6%+ under the 50-DMA; buy-stop above the day, stop under its low |
 | Demand zone (supply and demand) | Sam Seiden / Online Trading Academy | a rally, a base of 1-5 small-bodied candles, then an up candle with a body of 60%+ of its range, a range of 1.5 ATR+ and volume of 1.5x its 50-day average (rally-base-rally). Zone = top of the base's candle bodies down to the lowest low. Once price has run 6%+ (and 2 zone heights) away within 15 sessions, a LIMIT buy waits at the top of the zone for the FIRST pullback into it (a zone is used once); stop 0.5% under the zone and at least 2% under the entry; listed while the close is within 12% of the zone (a standing GTT limit order); only when the run-up high (the supply above) is 3R+ away, in a stage-2 trend (close > 200-DMA, 50 > 200, 200 rising). Own zone stop (2-8%, median 2.6%) and 2R target, exempt from the 5-10% / 10-20% bands; no delivery filter (tested without it) |
-| CT breakout + retest | counter-trendline break (Indian price-action practice) | the same retest after a close through a falling line from the year's highest swing high through the lower swing highs after it; a reversal, so it needs only the 50-DMA |
+| CT breakout + retest (retired 2026-12-23) | counter-trendline break (Indian price-action practice) | the same retest after a close through a falling line from the year's highest swing high through the lower swing highs after it; a reversal, so it needs only the 50-DMA |
 
 **Verdict scale** (added 2026-11-06): GOOD is split by three checks that successful
 traders use: the setup's 12-month success rate >= 40%, O'Neil's up/down volume ratio
@@ -251,12 +277,12 @@ Not backtested. Most candidates will not become multibaggers.
 
 ## C. Survival rules (the account as a whole)
 
-17. **Start only with money you can watch fall 20-25%** without selling in panic. The
-    tested worst drop was -20%, and the future can be worse.
+17. **Start only with money you can watch fall 35%** without selling in panic. The
+    tested worst drop was -25% to -34% (balanced mode), and the future can be worse.
 18. **Account drawdown brake**: if your total equity is 10% below its peak, halve the
     swing risk to 0.5%. At 20% below, stop swing trades for a month. The core keeps
     following rules 1-10.
-19. **At -30% from the peak** (worse than anything tested), stop everything and review.
+19. **At -40% from the peak** (worse than anything tested), stop everything and review.
     Something has changed.
 20. **Idle cash goes to LIQUIDBEES** (about 6-7% a year), never into a savings account.
 20a. **Never take a call marked AVOID.**
@@ -280,7 +306,7 @@ Not backtested. Most candidates will not become multibaggers.
 ## E. Getting better: the feedback loop
 
 23. Every `/trade-setups` run logs its calls. `tradingagents calls review` replays them on
-    the prices that followed, and shows the hit rate by verdict and strategy.
+    the prices that followed, after costs and against the Nifty, by verdict and strategy.
 24. Tell the bot when a call was good or bad: `tradingagents calls feedback <ticker> "<why>"
     --good/--bad`.
 25. Change a rule only when a group has 20 or more closed calls that disagree with the

@@ -1,8 +1,9 @@
 """The momentum core: the survival strategy's main engine (see docs/STRATEGY.md).
 
-Rules (tested on 10 years of NSE data, 2017-2026, point-in-time universe, after
-0.3% round-trip costs: +15.1% a year, worst drawdown -20.1%, worst year -10%;
-Nifty 50 buy-and-hold: +11.3% a year, worst drawdown -38%):
+Rules (retested 2026-12-23 on Dec 2017 - Nov 2026, point-in-time universe, after 0.3%
+round-trip costs, with the monthly review moved by 0, 5, 10 and 15 sessions: balanced
+mode +10% to +14% a year, worst drawdown -25% to -34%; Nifty 50 without dividends +9.6%,
+-38%. The first test, month-end review only, had said +15.1% and -20.1%):
 
 1. Universe: the 100 most traded NSE stocks (20-day average traded value),
    price >= Rs 100, each above its own 200-day average.
@@ -36,16 +37,24 @@ STOP_PCT = 15.0
 MIN_PRICE = 100.0
 HOLD_TEXT = "1-4 months (median ~2 months); sell only at a monthly review or on the stop"
 MODES = {
-    # regime off ->  fraction of the core kept in stocks; tested 2017-2026 after costs
-    "safe": {"invested_when_off": 0.0, "cagr_pct": 15.1, "max_drawdown_pct": 20.1},
-    "balanced": {"invested_when_off": 0.5, "cagr_pct": 14.3, "max_drawdown_pct": 20.7},
-    "aggressive": {"invested_when_off": 1.0, "cagr_pct": 13.2, "max_drawdown_pct": 32.4},
+    # regime off -> fraction of the core kept in stocks; [lowest, highest] over four review days
+    "safe": {"invested_when_off": 0.0, "cagr_pct": [6.9, 13.2], "max_drawdown_pct": [26.5, 37.0]},
+    "balanced": {"invested_when_off": 0.5, "cagr_pct": [10.2, 13.8], "max_drawdown_pct": [25.0, 33.9]},
+    "aggressive": {"invested_when_off": 1.0, "cagr_pct": [11.9, 14.8], "max_drawdown_pct": [35.2, 38.5]},
 }
-RECORD = {
-    "period": "Jan 2017 - Oct 2026", "cagr_pct": 15.1, "max_drawdown_pct": 20.1, "worst_year_pct": -10.0,
-    "nifty_cagr_pct": 11.3, "nifty_max_drawdown_pct": 38.4, "median_hold_days": 62,
-    "yearly_pct": {2017: 6, 2018: -10, 2019: 2, 2020: 28, 2021: 51, 2022: 0, 2023: 55, 2024: 24, 2025: 5, 2026: 4},
+RECORD = {   # balanced mode; ranges over review days, the yearly figures for the month-end review
+    "period": "Dec 2017 - Nov 2026", "cagr_pct": [10.2, 13.8], "max_drawdown_pct": [25.0, 33.9],
+    "worst_year_pct": -11.0, "nifty_cagr_pct": 9.6, "nifty_max_drawdown_pct": 37.8, "median_hold_days": 62,
+    "yearly_pct": {2018: -9, 2019: 3, 2020: 25, 2021: 45, 2022: -4, 2023: 62, 2024: 22, 2025: -4, 2026: -3},
 }
+
+
+def record_line() -> str:
+    """The tested range in one sentence, for the lists and reports."""
+    (lo, hi), (dlo, dhi) = RECORD["cagr_pct"], RECORD["max_drawdown_pct"]
+    return (f"Tested {RECORD['period']}, balanced mode: +{lo:.0f}% to +{hi:.0f}% a year depending only on the review "
+            f"day, worst drop -{dlo:.0f}% to -{dhi:.0f}% (Nifty +{RECORD['nifty_cagr_pct']:.0f}%, "
+            f"-{RECORD['nifty_max_drawdown_pct']:.0f}%); with the month-end review, 2025 and 2026 both lost.")
 
 
 @dataclass
@@ -87,8 +96,11 @@ def _action(on: bool, invested: float, held: bool) -> str:
     return "HOLD" if held else "BUY"
 
 
-def ranking(md: MarketData) -> pd.DataFrame:
-    """Every eligible stock's risk-adjusted momentum as of the latest close, best first."""
+def ranking(md: MarketData, high_weight: float = 0.0) -> pd.DataFrame:
+    """Every eligible stock's risk-adjusted momentum as of the latest close, best first.
+
+    ``high_weight`` > 0 is the paper-tested variant (docs/desk/cards/D-005): the score's z-score
+    plus this weight times the z-score of close / 52-week highest close. The live rule uses 0."""
     rows = []
     for sym, d in md.stocks.items():
         c = d["Close"]
@@ -100,13 +112,19 @@ def ranking(md: MarketData) -> pd.DataFrame:
         ret = float(c.iloc[-22] / c.iloc[-253] - 1)
         vol = float(c.pct_change().iloc[-252:].std() * np.sqrt(252))
         rows.append({"symbol": sym, "close": price, "turnover": turnover, "above200": price > sma200,
-                     "ret": ret, "vol": vol, "score": ret / vol if vol > 0 else np.nan})
+                     "ret": ret, "vol": vol, "score": ret / vol if vol > 0 else np.nan,
+                     "near_high": price / float(c.iloc[-252:].max())})
     df = pd.DataFrame(rows)
     if df.empty:
         return df
     df = df[df["close"] >= MIN_PRICE]
     df = df.nlargest(TOP_UNIVERSE, "turnover")
-    df = df[df["above200"]].dropna(subset=["score"]).sort_values("score", ascending=False)
+    df = df[df["above200"]].dropna(subset=["score"])
+    if high_weight and len(df) > 1:
+        def z(x: pd.Series) -> pd.Series:
+            return (x - x.mean()) / x.std(ddof=0)
+        df["score"] = z(df["score"]) + high_weight * z(df["near_high"])
+    df = df.sort_values("score", ascending=False)
     df["rank"] = range(1, len(df) + 1)
     return df
 

@@ -86,7 +86,7 @@ def _reviewed(today: date):
     rows = calls_mod._load()
     if not rows:
         return None, {}, []
-    bars = download_daily(sorted({r["symbol"] for r in rows}), period="6mo")
+    bars = download_daily(sorted({r["symbol"] for r in rows} | {calls_mod.NIFTY}), period="2y")
     rep = calls_mod.review(bars)
     since = pd.Timestamp(today - timedelta(days=LOOKBACK_DAYS))
     recent = [r for r in rep["rows"] if pd.Timestamp(r["as_of"]) >= since]
@@ -191,10 +191,11 @@ def results_text(today: date | None = None) -> str:
         lose = [tag(r) for r in reversed(ranked) if r["ret_pct"] < 0][:3]
         out += ["", f"**{title}**", "Winners: " + (", ".join(win) or "none"), "Losers: " + (", ".join(lose) or "none")]
     if rep.get("closed"):
-        kinds = ", ".join(f"{k} {v['n']} closed {v['win_rate']:.0f}% won avg {v['avg_ret_pct']:+.1f}%"
+        kinds = ", ".join(f"{k} {v['n']} bought {v['win_rate']:.0f}% won avg {v['avg_ret_pct']:+.1f}% after costs"
+                          + (f" ({v['vs_nifty_pct']:+.1f}% vs Nifty)" if "vs_nifty_pct" in v else "")
                           for k, v in rep["by_kind"].items() if k in ("swing", "value"))
         out += ["", f"Record: {kinds}."]
-        if sum(v["n"] for k, v in rep["by_kind"].items() if k in ("swing", "value")) < 30:
+        if sum(v["n"] - v["open"] for k, v in rep["by_kind"].items() if k in ("swing", "value")) < 30:
             out.append("Still too few closed calls to judge a strategy.")
     return "\n".join(out)
 

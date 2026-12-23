@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import io
 import logging
+import math
 import os
 import zipfile
 from datetime import date
@@ -88,9 +89,41 @@ def index_bar(day: date, name: str = "Nifty 50") -> tuple[float, float, float, f
             float(r["Closing Index Value"]), 0.0)
 
 
+# A source's history is on another share count than NSE's raw price when they differ by more than this.
+_RESCALED = 1.2
+
+
+def on_scale(bar: tuple, frame: pd.DataFrame, day: date, near: float | None = None,
+             prior: dict[date, dict] | None = None, symbol: str = "") -> tuple:
+    """NSE's raw ``bar`` for ``day``, moved to the share count ``frame`` is quoted in.
+
+    Around a split or bonus a source can restate its whole history before the ex-date, while
+    NSE's file still carries the old price (BOSCHLTD, Dec 2026: 2,830 against 56,600). The
+    frame's previous close over NSE's own close of that session gives the factor. The raw and
+    the rescaled bar are both tried, and the one closer to ``near`` (the source's own close of
+    the day, else the previous close) wins, so an ex-date bar already on the new count is left alone."""
+    before = frame[frame.index < pd.Timestamp(day)]["Close"].dropna()
+    if before.empty or not bar[3]:
+        return bar
+    prev_day, prev = before.index[-1].date(), float(before.iloc[-1])
+    prior = {} if prior is None else prior
+    if prev_day not in prior:
+        prior[prev_day] = equity_bars(prev_day)
+    raw_prev = prior[prev_day].get(symbol)
+    if raw_prev is None or not raw_prev[3] or prev <= 0:
+        return bar
+    f = raw_prev[3] / prev
+    if 1 / _RESCALED < f < _RESCALED:
+        return bar
+    ref = near if near and near == near else prev
+    scaled = (*(x / f for x in bar[:4]), bar[4] * f)
+    return min((bar, scaled), key=lambda b: abs(math.log(b[3] / ref)))
+
+
 def patch(frames: dict[str, pd.DataFrame], days: list[date], index_symbol: str = "^NSEI") -> list[date]:
     """Append NSE's bars for ``days`` to Yahoo frames that miss them (in place). Returns days patched."""
     patched = []
+    prior: dict[date, dict] = {}
     for day in days:
         eq = equity_bars(day)
         nifty = index_bar(day)
@@ -102,6 +135,8 @@ def patch(frames: dict[str, pd.DataFrame], days: list[date], index_symbol: str =
             if bar is None or (ts in df.index and pd.notna(df.at[ts, "Close"])):
                 continue
             df = df[df.index != ts]
+            if sym != index_symbol:
+                bar = on_scale(bar, df, day, prior=prior, symbol=sym.removesuffix(".NS"))
             row = pd.DataFrame([bar], columns=["Open", "High", "Low", "Close", "Volume"], index=[ts])
             frames[sym] = pd.concat([df, row]).sort_index()
         patched.append(day)

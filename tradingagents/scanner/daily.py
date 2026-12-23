@@ -51,12 +51,15 @@ GRADE_MEANING = {
     "OK": "OK: one risk to respect; half size",
     "AVOID": "AVOID: this setup is losing money lately or the news is bad",
 }
-RECORDS_VERSION = "v11"  # bump when the strategies change, so their records are recomputed
+RECORDS_VERSION = "v12"  # bump when the strategies change, so their records are recomputed
 SWING_TARGET_BAND = (10.0, 20.0)
-# Demand-zone limit orders are listed after the top swing ideas, at most this many: their 12-month
+# Demand-zone limit orders are listed first (the only setup with a clear 10-year edge over the Nifty,
+# +1.0% a trade), or last when AVOID, and at most this many: their 12-month
 # record is the best of all setups, so ranked together they would fill the whole list, and they are
 # standing GTT limit orders (filled when price falls to the zone), not next-morning buy-stops.
 DZ_TOP = 2
+# Setups never graded above OK: over 2017-2026 the flag beat the Nifty by only 0.1% a trade (3,707 trades).
+CAPPED_OK = {"flag": "over 10 years flags barely beat holding the Nifty (+0.1% a trade)"}
 RECORDS_START = pd.Timestamp("2022-01-01")
 EXIT_SHORT = "half at target, rest on 20-EMA close"
 MONEY_TEXT = {
@@ -231,7 +234,7 @@ def _grade(strategy: str, rec: dict, min_year: int = 30, min_six: int = 15) -> s
     y = year.get("expectancy_r", -1) if year.get("trades", 0) >= min_year else -1
     h = six.get("expectancy_r", -1) if six.get("trades", 0) >= min_six else -1
     if y > 0 and h >= 0:
-        return "GOOD"
+        return "OK" if strategy in CAPPED_OK else "GOOD"
     if y > 0 or h > 0 or strategy == "breakout":  # breakouts held up in every tested period
         return "OK"
     return "AVOID"
@@ -427,6 +430,8 @@ def _debate(idea: Idea, row: pd.Series, market_row: pd.Series, rec: dict, mrec: 
             reasons.append(micro_research_avoid(idea.strategy))
         elif grade == "AVOID":
             reasons.append(f"this setup has lost money {where} over the last 6-12 months")
+        elif grade == "OK" and idea.strategy in CAPPED_OK:
+            reasons.append(CAPPED_OK[idea.strategy])
         elif grade == "OK":
             reasons.append(_record_reason(rec) + (" (micro-cap record)" if micro else ""))
         if ud is not None and ud == ud and ud < UD_WEAK and grade == "GOOD":
@@ -657,7 +662,8 @@ def run_daily(capital: float = 500_000.0, risk_pct: float = 1.0, top: int = 10,
     shortlist.sort(key=lambda x: x[0].score, reverse=True)
     ideas = [i for i, _ in shortlist if i.strategy != "demand"][:top]
     taken = {i.symbol for i in ideas}
-    ideas += [i for i, _ in shortlist if i.strategy == "demand" and i.symbol not in taken][:DZ_TOP]
+    zones = [i for i, _ in shortlist if i.strategy == "demand" and i.symbol not in taken][:DZ_TOP]
+    ideas = [i for i in zones if i.grade != "AVOID"] + ideas + [i for i in zones if i.grade == "AVOID"]
     for n, idea in enumerate(ideas, 1):
         idea.rank = n
 

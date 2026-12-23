@@ -98,7 +98,8 @@ def list_result(md: MarketData, day: date, end: date) -> dict:
             "nifty_pct": round(nifty_ret(md, day, end) * 100, 2)}
 
 
-def rules_chain(md: MarketData, reviews: list[date], end: date, mode: str = "balanced") -> list[dict]:
+def rules_chain(md: MarketData, reviews: list[date], end: date, mode: str = "balanced",
+                high_weight: float = 0.0) -> list[dict]:
     """Follow the rules from the first review: keep a holding while it ranks within 40, fill to 20, monthly.
     Approximation: slots equal-weighted at each review; a stopped slot sits in cash until the next review."""
     held: dict[str, float] = {}                       # symbol -> buy price
@@ -108,7 +109,7 @@ def rules_chain(md: MarketData, reviews: list[date], end: date, mode: str = "bal
         if r >= end:
             break
         view = cut(md, r)
-        rank = M.ranking(view)
+        rank = M.ranking(view, high_weight)
         ranks = dict(zip(rank["symbol"], rank["rank"], strict=False)) if not rank.empty else {}
         keep = [s for s in held if ranks.get(s, 10**9) <= M.KEEP_RANK]
         new = [s for s in rank["symbol"] if s not in keep][: M.TOP_N - len(keep)]
@@ -178,6 +179,7 @@ def report(md: MarketData, start: date, end: date, extra: list[date]) -> str:
         lines += ["", f"Total: core {100 * (tot - 1):+.2f}%, Nifty {100 * (ntot - 1):+.2f}% "
                   "(approximation: slots equal-weighted at each review; 0.15% costs a side; cash in LIQUIDBEES counted at 0%, "
                   "it pays about 0.5% a month).", ""]
-    lines += ["Three months is a very short test: the 10-year record (+15.1%/yr) had flat and losing years. "
+    lines += ["Three months is a very short test: the long record had flat and losing years. "
+              + M.record_line() + " "
               "Use this to check the lists behave as expected, not to judge the strategy."]
     return "\n".join(lines)

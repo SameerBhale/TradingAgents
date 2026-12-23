@@ -63,3 +63,9 @@ def test_all_flag_turns_on_core_and_multibagger_and_off_strict(monkeypatch):
     CliRunner().invoke(app, ["setups", "--brief", "--strict", "--all"])
     top, value, refresh, as_json, markdown, no_news, with_core, mode, micro, multibagger, brief, strict, limit = seen["args"]
     assert with_core and multibagger and brief and not strict
+
+
+def test_strict_lists_demand_zones_first():
+    r = _r()
+    r["swing"]["ideas"][2]["strategy"] = "demand"
+    assert [i["symbol"] for i in strict_view(r)["swing"]["ideas"]] == ["CCC.NS", "AAA.NS"]

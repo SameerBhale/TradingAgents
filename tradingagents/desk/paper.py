@@ -17,6 +17,33 @@ from tradingagents.desk.ledger import desk_dir
 PAPER_START = date(2026, 12, 17)
 
 
+MOMENTUM_START = date(2026, 12, 31)   # D-005: first monthly review of the paper test (bought at the next open)
+HIGH_WEIGHT = 1.0
+
+
+def momentum_pair(frames: dict[str, pd.DataFrame]) -> dict:
+    """Card D-005: the live momentum rules (top 20, keep within 40, -15% stop, balanced market switch)
+    with the live score and with nearness to the 52-week high added, side by side since MOMENTUM_START."""
+    from tradingagents.scanner import core_review as cr
+    from tradingagents.scanner.data import NIFTY, MarketData
+
+    nifty = frames[NIFTY]
+    last = nifty.index[-1].date()
+    out = {"title": "Momentum score + nearness to the 52-week high", "since": str(MOMENTUM_START)}
+    if last <= MOMENTUM_START:
+        return {**out, "note": f"starts with the {MOMENTUM_START} review"}
+    md = MarketData({s: d for s, d in frames.items() if s not in st.NOT_STOCKS and s != NIFTY and len(d) > 260},
+                    {}, nifty, last, last, {})
+    reviews = cr.month_end_sessions(md, MOMENTUM_START, last)
+    for name, weight in (("live_score", 0.0), ("with_high", HIGH_WEIGHT)):
+        total = bench = 1.0
+        for c in cr.rules_chain(md, reviews, last, high_weight=weight):
+            total *= 1 + c["ret_pct"] / 100
+            bench *= 1 + c["nifty_pct"] / 100
+        out[f"{name}_pct"], out["nifty_pct"] = round((total - 1) * 100, 2), round((bench - 1) * 100, 2)
+    return {**out, "reviews": sum(r < last for r in reviews)}
+
+
 def _path() -> str:
     return os.path.join(desk_dir(), "paper.jsonl")
 
@@ -25,7 +52,10 @@ def snapshot(panel: st.Panel | None = None) -> dict:
     from tradingagents.desk import options_card
     from tradingagents.desk.pipeline import CARDS
 
-    panel = panel or st.fresh_panel()
+    frames = None
+    if panel is None:
+        frames = st.fresh_frames()
+        panel = st.panel_from_frames(frames)
     last = panel.close.index[-1].date()
     out = {"at": datetime.now().isoformat(timespec="seconds"), "session": str(last), "since": str(PAPER_START),
            "cards": {}}
@@ -48,6 +78,11 @@ def snapshot(panel: st.Panel | None = None) -> dict:
     out["cards"]["D-004"] = {"title": "Put rule (replay, model premiums)", "trades": len(put),
                              "total_r": round(float(put["r"].sum()), 2) if len(put) else 0.0,
                              "pf": round(M.profit_factor(put["ret"]), 2) if len(put) else None}
+    if frames is not None:
+        try:
+            out["cards"]["D-005"] = momentum_pair(frames)
+        except Exception as exc:      # one card failing must not lose the day's record
+            out["cards"]["D-005"] = {"error": f"{type(exc).__name__}: {exc}"}
     out["live_journal"] = _live_journals()
     return out
 

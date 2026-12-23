@@ -198,3 +198,36 @@ def test_live_status_words():
     v = {"max_entry": 500.0, "stop": 450.0}
     assert alerts.value_status(v, 495.0) == "IN BUY ZONE"
     assert alerts.value_status(v, 520.0).startswith("ABOVE BUY ZONE")
+
+
+@pytest.mark.unit
+def test_limit_order_waits_for_its_price():
+    call = {"as_of": "2026-10-01", "entry_type": "limit", "entry": 97.0, "stop": 94.0, "target": 103.0,
+            "hold_sessions": 20, "exit": "half_ema20"}
+    late = calls.outcome(call, _bars([100, 101, 101, 97, 98, 98]))
+    assert late["status"] == "open" and late["days"] == 3      # filled on the third session after the call
+    assert calls.outcome(call, _bars([100, 101, 102, 103]))["status"] == "waiting"
+    assert calls.outcome(call, _bars([100] + [105] * 70))["status"] == "not triggered"
+
+
+@pytest.mark.unit
+def test_buy_stop_that_gaps_far_over_its_trigger_is_not_chased():
+    call = {"as_of": "2026-10-01", "entry_type": "stop", "entry": 101.0, "stop": 96.0, "target": 111.0,
+            "hold_sessions": 20}
+    assert calls.outcome(call, _bars([100, 106, 107]))["status"] == "not triggered"
+
+
+@pytest.mark.unit
+def test_review_counts_open_calls_once_after_costs_against_nifty(tmp_path):
+    path = str(tmp_path / "calls.jsonl")
+    base = {"kind": "value", "symbol": "AAA.NS", "strategy": "value", "grade": "V", "cap": "Large", "entry_type": "open",
+            "entry": 100.0, "stop": 80.0, "target": 150.0, "hold_sessions": 120, "verdict": "GOOD: cheap"}
+    bars = _bars([100, 100, 105, 110])
+    second = str(bars.index[1].date())
+    calls._save([{**base, "as_of": "2026-10-01"}, {**base, "as_of": second}], path)
+    rep = calls.review({"AAA.NS": bars, "^NSEI": _bars([100, 100, 101, 102])}, path)
+    v = rep["by_kind"]["value"]
+    assert rep["repeats"] == 1 and v["n"] == 1 and v["open"] == 1 and rep["closed"] == 0
+    assert v["avg_ret_pct"] == pytest.approx(9.7) and v["nifty_pct"] == pytest.approx(2.0)
+    assert v["vs_nifty_pct"] == pytest.approx(7.7)
+    assert list(rep["by_verdict"]) == ["value GOOD"]

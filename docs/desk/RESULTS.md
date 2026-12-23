@@ -8,6 +8,7 @@ First run: 2026-12-16. Cards and engine were committed before any run (34182cf, 
 | D-002 Residual momentum | 698 trades, PF 2.46, 30.4%/yr (Nifty 14.6%), max DD 41% | 230 trades, PF 0.83, -5.8%/yr (Nifty -1.5%) | retired at V6 |
 | D-003 Low volatility | 198 trades, PF 5.31, 17.6%/yr (Nifty 14.6%), max DD 25% | 71 trades, PF 0.86, -1.5%/yr (Nifty -1.5%) | retired at V6 |
 | D-004 Put rule (options) | 142 trades 2022-01 - 2026-12, PF 3.33, 45% win, +0.64R a trade, max DD -7.8R; slippage x3 PF 3.01; 4 blocks PF 1.9-4.4; deflated Sharpe 0.90 with 300 tries | none possible (rule chosen with all years seen) | paper incubation from 2026-12-17 |
+| D-005 Momentum + 52-week high | 10.8-17.2%/yr over four review days (live score 10.2-13.8%) | none possible (all years seen) | paper from the 2026-12-31 review |
 
 What it says:
 

@@ -288,8 +288,11 @@ def render_brief(r: dict) -> str:
         out += render_multibagger(r["multibagger"])
     core = r.get("core") or {}
     if core.get("picks"):                 # only present with --with-core
+        from tradingagents.scanner.momentum import record_line
+
         out += ["", f"## CORE - momentum, top 20 (monthly review {core.get('review_on', '')}; "
                     f"{core.get('invested_pct', 100)}% invested, {core.get('mode', '')} mode)", "",
+                record_line(), "",
                 "| # | Stock | Cap | 12m return | Action | Price | Stop (-15%) |", "|---|---|---|---|---|---|---|"]
         for p in core["picks"]:
             out.append(f"| {p['rank']} | {p['name']} ({p['symbol'].removesuffix('.NS')}) | {p['cap']} | "
@@ -371,7 +374,9 @@ def render_markdown(r: dict) -> str:
     if (r.get("multibagger") or {}).get("screened") is not None:
         out += render_multibagger(r["multibagger"])
     if r.get("core", {}).get("picks"):
-        out += ["", "## CORE - momentum portfolio (monthly review)", "",
+        from tradingagents.scanner.momentum import record_line
+
+        out += ["", "## CORE - momentum portfolio (monthly review)", "", record_line(), "",
                 "| # | Name | Ticker | Cap | Action | Stoploss | Review |", "|---|---|---|---|---|---|---|"]
         for p in r["core"]["picks"]:
             out.append(f"| {p['rank']} | {p['name']} | {p['symbol'].removesuffix('.NS')} | {p['cap']} | "
@@ -427,8 +432,7 @@ STRICT_VALUE = ("BEST", "BETTER", "GOOD", "OK")      # value: OK kept (fundament
 
 def strict_view(r: dict, limit: int | None = None) -> dict:
     """Only BEST / BETTER / GOOD swing ideas (OK and AVOID hidden) and value picks without AVOID.
-    Swing rows are shown BEST first, then BETTER, then GOOD (by score within a grade), demand zones included
-    (the scan lists at most 2). With ``limit``: at most that many swing rows and value rows.
+    Swing rows: demand zones first (the scan lists at most 2), then BEST, BETTER, GOOD (by score within a grade). With ``limit``: at most that many swing rows and value rows.
     Every idea is still logged and scored by `calls review`, so the hidden ones can be compared later."""
     import copy
 
@@ -437,7 +441,7 @@ def strict_view(r: dict, limit: int | None = None) -> dict:
     keep = [i for i in sw["ideas"] if (i.get("tier") or i["grade"]) in STRICT_GRADES]
     hidden = len(sw["ideas"]) - len(keep)
     order = {g: n for n, g in enumerate(STRICT_GRADES)}
-    keep = sorted(keep, key=lambda i: (order.get(i.get("tier") or i["grade"], 9), -(i.get("score") or 0)))
+    keep = sorted(keep, key=lambda i: (i.get("strategy") != "demand", order.get(i.get("tier") or i["grade"], 9), -(i.get("score") or 0)))
     keep = keep[:limit] if limit else keep
     for n, i in enumerate(keep, 1):
         i["rank"] = n
